@@ -98,6 +98,19 @@ public class GameManager : MonoBehaviour
     [Tooltip("Shows the final result message.")]
     public TextMeshProUGUI resultText;
 
+    [Header("Scout Stat Sliders (optional - drag UI Sliders here)")]
+    [Tooltip("Scout to read stats from. Leave empty to auto-find in the scene.")]
+    public ScoutAI scout;
+
+    [Tooltip("Slider that shows the scout's hunger (0 - 100).")]
+    public Slider hungerSlider;
+
+    [Tooltip("Slider that shows the scout's water (0 - 100).")]
+    public Slider waterSlider;
+
+    [Tooltip("Slider that shows the scout's energy (0 - 100).")]
+    public Slider energySlider;
+
     // ---------------------------------------------------------------
     // UNITY LIFECYCLE
     // ---------------------------------------------------------------
@@ -110,6 +123,25 @@ public class GameManager : MonoBehaviour
         rainCheckTimer = rainCheckInterval;
 
         if (resultText != null) resultText.text = "";
+
+        // Auto-find the scout if it wasn't assigned in the Inspector.
+        if (scout == null)
+        {
+            scout = FindObjectOfType<ScoutAI>();
+        }
+
+        // Make sure every slider uses a 0 - 100 range so values map 1:1 with stats.
+        SetupSlider(hungerSlider);
+        SetupSlider(waterSlider);
+        SetupSlider(energySlider);
+    }
+
+    private void SetupSlider(Slider s)
+    {
+        if (s == null) return;
+        s.minValue     = 0f;
+        s.maxValue     = 100f;
+        s.wholeNumbers = false;
     }
 
     private void Update()
@@ -265,6 +297,14 @@ public class GameManager : MonoBehaviour
                 s += " | Rescue possible";
             }
             stateText.text = s;
+        }
+
+        // Push the scout's stats to the UI sliders every frame.
+        if (scout != null)
+        {
+            if (hungerSlider != null) hungerSlider.value = scout.hunger;
+            if (waterSlider  != null) waterSlider.value  = scout.water;
+            if (energySlider != null) energySlider.value = scout.energy;
         }
     }
 }

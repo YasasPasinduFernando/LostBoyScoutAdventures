@@ -76,8 +76,11 @@ public class ScoutAI : MonoBehaviour
     // ---------------------------------------------------------------
 
     [Header("Danger")]
-    [Tooltip("If a wolf is closer than this, scout runs away.")]
+    [Tooltip("If a wolf is closer than this, scout runs away (normal danger).")]
     public float dangerRange = 4f;
+
+    [Tooltip("If a wolf is closer than this, escaping overrides EVERYTHING (even GoToExit).")]
+    public float criticalDangerRange = 2f;
 
     [Tooltip("How far (units) away from the wolf the scout aims when fleeing.")]
     public float fleeDistance = 5f;
@@ -207,76 +210,106 @@ public class ScoutAI : MonoBehaviour
     // ---------------------------------------------------------------
 
     // Priority (highest first):
-    //   1. EscapeDanger  - wolf nearby
-    //   2. SearchFood    - hunger too low
-    //   3. SearchWater   - water too low
-    //   4. GoToShelter   - it is night
-    //   5. GoToExit      - exit nearby AND stats safe
-    //   6. Explore       - default behaviour
+    //   1. EscapeDanger  - wolf is EXTREMELY close (criticalDangerRange)
+    //   2. GoToExit      - exit within range AND stats safe  (WIN FIRST!)
+    //      - Also: if already going to exit, keep going (no flicker)
+    //   3. EscapeDanger  - wolf within normal dangerRange
+    //   4. SearchFood    - hunger too low
+    //   5. SearchWater   - water too low
+    //   6. GoToShelter   - it is night OR it is raining
+    //   7. Explore       - default behaviour
     private void DecideState()
     {
-        // 1) Danger has highest priority.
-        Transform wolf = FindNearestWithTag("Wolf");
-        if (wolf != null && Vector2.Distance(transform.position, wolf.position) <= dangerRange)
+        // Pre-compute nearby info once so we don't scan the scene multiple times.
+        Transform wolf       = FindNearestWithTag("Wolf");
+        float     distToWolf = (wolf != null)
+            ? Vector2.Distance(transform.position, wolf.position)
+            : Mathf.Infinity;
+
+        Transform exit       = FindNearestWithTag("Exit");
+        float     distToExit = (exit != null)
+            ? Vector2.Distance(transform.position, exit.position)
+            : Mathf.Infinity;
+
+        bool statsSafe   = hunger > statsSafeThreshold
+                        && water  > statsSafeThreshold
+                        && energy > statsSafeThreshold;
+
+        bool exitInRange = exit != null && distToExit <= exitDetectRange;
+
+        // 1) CRITICAL danger - the wolf is almost on top of the scout.
+        //    This is the ONLY thing that overrides heading to the exit.
+        if (wolf != null && distToWolf <= criticalDangerRange)
         {
-            currentState = State.EscapeDanger;
+            currentState   = State.EscapeDanger;
             activeTargetTr = wolf;
             return;
         }
 
-        // 2) Hunger.
+        // 2) Commitment: if we are already going to the exit and it is still
+        //    valid, stick with it. This stops the scout from flip-flopping
+        //    between GoToExit and other states right before winning.
+        if (currentState == State.GoToExit && exit != null && statsSafe)
+        {
+            activeTargetTr = exit;
+            return;
+        }
+
+        // 3) Exit is reachable right now AND stats are safe -> go for the WIN.
+        //    This now beats food/water/shelter so the scout actually escapes.
+        if (exitInRange && statsSafe)
+        {
+            currentState   = State.GoToExit;
+            activeTargetTr = exit;
+            return;
+        }
+
+        // 4) Normal danger - wolf close but not critically close.
+        if (wolf != null && distToWolf <= dangerRange)
+        {
+            currentState   = State.EscapeDanger;
+            activeTargetTr = wolf;
+            return;
+        }
+
+        // 5) Hunger.
         if (hunger < hungerLowThreshold)
         {
             Transform food = FindNearestWithTag("Food");
             if (food != null)
             {
-                currentState = State.SearchFood;
+                currentState   = State.SearchFood;
                 activeTargetTr = food;
                 return;
             }
         }
 
-        // 3) Water.
+        // 6) Water.
         if (water < waterLowThreshold)
         {
             Transform w = FindNearestWithTag("Water");
             if (w != null)
             {
-                currentState = State.SearchWater;
+                currentState   = State.SearchWater;
                 activeTargetTr = w;
                 return;
             }
         }
 
-        // 4) Night -> shelter.
-        if (gameManager != null && gameManager.isNight)
+        // 7) Night OR Rain -> shelter.
+        if (gameManager != null && (gameManager.isNight || gameManager.isRaining))
         {
             Transform shelter = FindNearestWithTag("Shelter");
             if (shelter != null)
             {
-                currentState = State.GoToShelter;
+                currentState   = State.GoToShelter;
                 activeTargetTr = shelter;
                 return;
             }
         }
 
-        // 5) Exit (only if survival stats are safe).
-        if (hunger > statsSafeThreshold &&
-            water  > statsSafeThreshold &&
-            energy > statsSafeThreshold)
-        {
-            Transform exit = FindNearestWithTag("Exit");
-            if (exit != null &&
-                Vector2.Distance(transform.position, exit.position) <= exitDetectRange)
-            {
-                currentState = State.GoToExit;
-                activeTargetTr = exit;
-                return;
-            }
-        }
-
-        // 6) Default -> Explore.
-        currentState = State.Explore;
+        // 8) Default -> Explore.
+        currentState   = State.Explore;
         activeTargetTr = null;
     }
 
@@ -522,13 +555,16 @@ public class ScoutAI : MonoBehaviour
         }
         else if (other.CompareTag("Exit"))
         {
-            // Reaching the exit with safe stats means the scout wins!
+            // Reaching the exit with safe stats means the scout escapes the forest!
             if (hunger > statsSafeThreshold &&
                 water  > statsSafeThreshold &&
                 energy > statsSafeThreshold)
             {
                 currentState = State.Win;
-                if (gameManager != null) gameManager.TriggerWin();
+                if (gameManager != null)
+                {
+                    gameManager.WinGame("The scout escaped the forest!");
+                }
             }
         }
     }
