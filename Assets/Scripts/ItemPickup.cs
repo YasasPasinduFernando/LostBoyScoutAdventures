@@ -51,11 +51,21 @@ public class ItemPickup : MonoBehaviour
 
         if (pickupType == PickupType.Food)
         {
+            float before = scout.hunger;
             scout.hunger = Mathf.Clamp(scout.hunger + restoreAmount, 0f, 100f);
+            string msg = "Food consumed at " + transform.position.ToString("F2") +
+                         " hunger " + before.ToString("F1") + " -> " + scout.hunger.ToString("F1");
+            Debug.Log("[ItemPickup] " + msg, this);
+            scout.DebugAIDecision("PICKUP", msg, force: true);
         }
         else
         {
+            float before = scout.water;
             scout.water  = Mathf.Clamp(scout.water  + restoreAmount, 0f, 100f);
+            string msg = "Water consumed at " + transform.position.ToString("F2") +
+                         " water " + before.ToString("F1") + " -> " + scout.water.ToString("F1");
+            Debug.Log("[ItemPickup] " + msg, this);
+            scout.DebugAIDecision("PICKUP", msg, force: true);
         }
 
         Destroy(gameObject);

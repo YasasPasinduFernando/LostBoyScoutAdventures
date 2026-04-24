@@ -121,6 +121,24 @@ namespace LostBoyScout.AI
             return pos;
         }
 
+        public Vector2 WorldCenter()
+        {
+            return new Vector2((minX + maxX) * 0.5f, (minY + maxY) * 0.5f);
+        }
+
+        public bool IsNearWorldEdge(Vector2 pos, float margin)
+        {
+            return pos.x <= minX + margin || pos.x >= maxX - margin ||
+                   pos.y <= minY + margin || pos.y >= maxY - margin;
+        }
+
+        public float DistanceToNearestEdge(Vector2 pos)
+        {
+            float dx = Mathf.Min(Mathf.Abs(pos.x - minX), Mathf.Abs(maxX - pos.x));
+            float dy = Mathf.Min(Mathf.Abs(pos.y - minY), Mathf.Abs(maxY - pos.y));
+            return Mathf.Min(dx, dy);
+        }
+
         // -----------------------------------------------------------------
         // STUCK DETECTION
         // -----------------------------------------------------------------

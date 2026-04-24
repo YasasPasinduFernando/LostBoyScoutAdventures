@@ -1,5 +1,7 @@
 using UnityEngine;
 using LostBoyScout.AI;
+using System;
+using System.IO;
 
 /// <summary>
 /// ScoutAI - Thin facade over <see cref="ScoutBrain"/>.
@@ -175,6 +177,16 @@ public class ScoutAI : MonoBehaviour
     [SerializeField, Tooltip("Faster target refresh while hunting for food/water.")]
     private float crisisExploreChangeTime = 2f;
 
+    [Header("Search Quality")]
+    [SerializeField, Tooltip("Number of map-wide candidates scored when picking a search target.")]
+    private int searchSampleCount = 16;
+    [SerializeField, Tooltip("How far from map edges search targets should stay when possible.")]
+    private float edgeAvoidanceMargin = 1.25f;
+    [SerializeField, Tooltip("Distance from edge where search score starts applying heavy penalty.")]
+    private float searchEdgePenaltyDistance = 2f;
+    [SerializeField, Tooltip("Seconds to keep committing to the same food/water target before re-scoring.")]
+    private float resourceCommitSeconds = 1.4f;
+
     // ===============================================================
     // WORLD BOUNDS
     // ===============================================================
@@ -204,6 +216,14 @@ public class ScoutAI : MonoBehaviour
     [Header("Links (optional - auto-found)")]
     public GameManager gameManager;
 
+    [Header("AI Debug Logs")]
+    [SerializeField, Tooltip("Enable detailed ScoutAI decision logs in Console.")]
+    private bool enableAIDebugLogs = true;
+    [SerializeField, Tooltip("Minimum seconds between non-critical AI logs.")]
+    private float aiDebugLogInterval = 0.35f;
+    [SerializeField, Tooltip("Also write AI logs to a .log file.")]
+    private bool enableAIDebugFileLog = true;
+
     // ===============================================================
     // INTERNAL
     // ===============================================================
@@ -212,6 +232,8 @@ public class ScoutAI : MonoBehaviour
     private ScoutPerception perception;
     private ScoutBrain      brain;
     private ScoutBrainState brainState;
+    private float nextAIDebugLogTime = 0f;
+    private bool aiFileLoggerReady = false;
 
     // One-shot guard so a fatal condition (starvation, dehydration,
     // exhaustion, wolf catch) is processed exactly once, no matter how
@@ -230,6 +252,7 @@ public class ScoutAI : MonoBehaviour
 
         TryAutoAssignBoundsFromMap();
         SanitizeThresholds();
+        SetupAIDebugFileLog();
 
         Rigidbody2D rb = GetComponent<Rigidbody2D>();
         if (rb != null) rb.bodyType = RigidbodyType2D.Kinematic;
@@ -267,6 +290,10 @@ public class ScoutAI : MonoBehaviour
             exploreRadius     = exploreRadius,
             exploreChangeTime = exploreChangeTime,
             crisisExploreChangeTime = crisisExploreChangeTime,
+            searchSampleCount = searchSampleCount,
+            edgeAvoidanceMargin = edgeAvoidanceMargin,
+            searchEdgePenaltyDistance = searchEdgePenaltyDistance,
+            resourceCommitSeconds = resourceCommitSeconds,
 
             stuckRepickSeconds = stuckRepickSeconds,
 
@@ -310,6 +337,10 @@ public class ScoutAI : MonoBehaviour
         if (resourceSeekProbeRange <= 0f) resourceSeekProbeRange = 36f;
         if (resourceEmergencyProbeRange <= 0f) resourceEmergencyProbeRange = 28f;
         if (crisisWolfPanicRange <= 0f) crisisWolfPanicRange = 3.2f;
+        if (searchSampleCount < 4) searchSampleCount = 4;
+        if (edgeAvoidanceMargin < 0f) edgeAvoidanceMargin = 0f;
+        if (searchEdgePenaltyDistance <= 0f) searchEdgePenaltyDistance = 2f;
+        if (resourceCommitSeconds <= 0f) resourceCommitSeconds = 1.4f;
     }
 
     private void TryAutoAssignBoundsFromMap()
@@ -349,7 +380,7 @@ public class ScoutAI : MonoBehaviour
 
     private static bool LooksLikeWorldMap(SpriteRenderer sr)
     {
-        if (sr.CompareTag("MapBounds")) return true;
+        if (HasMapBoundsTag(sr)) return true;
 
         string n = sr.gameObject.name.ToLowerInvariant();
         bool nameLooksLikeMap =
@@ -363,6 +394,11 @@ public class ScoutAI : MonoBehaviour
 
         Bounds b = sr.bounds;
         return b.size.x >= 10f && b.size.y >= 10f;
+    }
+
+    private static bool HasMapBoundsTag(SpriteRenderer sr)
+    {
+        return sr != null && sr.tag == "MapBounds";
     }
 
     private void Update()
@@ -471,6 +507,40 @@ public class ScoutAI : MonoBehaviour
         else Debug.LogWarning("ScoutAI.TriggerLose: no GameManager found, UI cannot be shown. Reason: " + reason);
     }
 
+    public void DebugAIDecision(string category, string message, bool force = false)
+    {
+        if (!enableAIDebugLogs) return;
+        if (!force && Time.time < nextAIDebugLogTime) return;
+        nextAIDebugLogTime = Time.time + Mathf.Max(0.05f, aiDebugLogInterval);
+
+        string line =
+            "[ScoutAI][" + category + "] " + message +
+            " | state=" + currentState +
+            " hunger=" + hunger.ToString("F1") +
+            " water=" + water.ToString("F1") +
+            " energy=" + energy.ToString("F1") +
+            " reason='" + CurrentReason + "'" +
+            " path='" + ActiveBTPath + "'";
+        Debug.Log(line, this);
+        if (enableAIDebugFileLog && aiFileLoggerReady)
+        {
+            string stamped = DateTime.Now.ToString("HH:mm:ss.fff") + " " + line;
+            AIDebugFileLogger.Log(stamped);
+        }
+    }
+
+    private void SetupAIDebugFileLog()
+    {
+        if (!enableAIDebugFileLog) return;
+        AIDebugFileLogger.Initialize("scout_ai");
+        aiFileLoggerReady = !string.IsNullOrEmpty(AIDebugFileLogger.LogPath);
+        if (aiFileLoggerReady)
+        {
+            Debug.Log("[ScoutAI] AI debug file: " + AIDebugFileLogger.LogPath, this);
+            AIDebugFileLogger.Log(DateTime.Now.ToString("HH:mm:ss.fff") + " [ScoutAI] Session start");
+        }
+    }
+
     // ===============================================================
     // TRIGGERS
     // ===============================================================
@@ -564,5 +634,68 @@ public class ScoutAI : MonoBehaviour
         if (resourceSeekProbeRange < 0f) resourceSeekProbeRange = 0f;
         if (resourceEmergencyProbeRange < 0f) resourceEmergencyProbeRange = 0f;
         if (crisisWolfPanicRange < 0f) crisisWolfPanicRange = 0f;
+        if (searchSampleCount < 4) searchSampleCount = 4;
+        if (edgeAvoidanceMargin < 0f) edgeAvoidanceMargin = 0f;
+        if (searchEdgePenaltyDistance < 0.1f) searchEdgePenaltyDistance = 0.1f;
+        if (resourceCommitSeconds < 0.1f) resourceCommitSeconds = 0.1f;
+    }
+}
+
+/// <summary>
+/// Lightweight file logger for AI debugging.
+/// Writes one line per event and keeps path deterministic in Editor.
+/// </summary>
+internal static class AIDebugFileLogger
+{
+    private static string logPath;
+    private static bool initialized;
+
+    public static string LogPath => logPath;
+
+    public static void Initialize(string fileNamePrefix = "scout_ai")
+    {
+        if (initialized) return;
+
+        try
+        {
+            string rootDir;
+#if UNITY_EDITOR
+            string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+            rootDir = Path.Combine(projectRoot, "AI_DebugLogs");
+#else
+            rootDir = Path.Combine(Application.persistentDataPath, "AI_DebugLogs");
+#endif
+            Directory.CreateDirectory(rootDir);
+
+            string stamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
+            string fileName = fileNamePrefix + "_" + stamp + ".log";
+            logPath = Path.Combine(rootDir, fileName);
+
+            File.AppendAllText(logPath,
+                "=== Lost Boy Scout Adventure AI Debug Session ===" + Environment.NewLine +
+                "Started: " + DateTime.Now.ToString("u") + Environment.NewLine +
+                "Unity TimeScale: " + Time.timeScale.ToString("F2") + Environment.NewLine +
+                "===============================================" + Environment.NewLine);
+
+            initialized = true;
+            Debug.Log("[AIDebugFileLogger] Writing to: " + logPath);
+        }
+        catch (Exception ex)
+        {
+            Debug.LogWarning("[AIDebugFileLogger] Failed to initialize: " + ex.Message);
+        }
+    }
+
+    public static void Log(string line)
+    {
+        if (!initialized || string.IsNullOrEmpty(logPath)) return;
+        try
+        {
+            File.AppendAllText(logPath, line + Environment.NewLine);
+        }
+        catch (Exception ex)
+        {
+            Debug.LogWarning("[AIDebugFileLogger] Write failed: " + ex.Message);
+        }
     }
 }

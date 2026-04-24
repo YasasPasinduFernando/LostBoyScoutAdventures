@@ -196,7 +196,7 @@ public class WolfAI : MonoBehaviour
 
     private static bool LooksLikeWorldMap(SpriteRenderer sr)
     {
-        if (sr.CompareTag("MapBounds")) return true;
+        if (HasMapBoundsTag(sr)) return true;
 
         string n = sr.gameObject.name.ToLowerInvariant();
         bool nameLooksLikeMap =
@@ -210,6 +210,11 @@ public class WolfAI : MonoBehaviour
 
         Bounds b = sr.bounds;
         return b.size.x >= 10f && b.size.y >= 10f;
+    }
+
+    private static bool HasMapBoundsTag(SpriteRenderer sr)
+    {
+        return sr != null && sr.tag == "MapBounds";
     }
 
     private void Update()

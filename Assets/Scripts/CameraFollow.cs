@@ -153,7 +153,7 @@ public class CameraFollow : MonoBehaviour
     private static bool LooksLikeWorldMap(SpriteRenderer sr)
     {
         // Allow explicit tag first.
-        if (sr.CompareTag("MapBounds")) return true;
+        if (HasMapBoundsTag(sr)) return true;
 
         string n = sr.gameObject.name.ToLowerInvariant();
         bool nameLooksLikeMap =
@@ -168,6 +168,11 @@ public class CameraFollow : MonoBehaviour
         // Must be reasonably large to be a world rectangle.
         Bounds b = sr.bounds;
         return b.size.x >= 10f && b.size.y >= 10f;
+    }
+
+    private static bool HasMapBoundsTag(SpriteRenderer sr)
+    {
+        return sr != null && sr.tag == "MapBounds";
     }
 
     /// <summary>
