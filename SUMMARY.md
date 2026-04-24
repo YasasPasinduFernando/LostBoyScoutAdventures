@@ -1,4 +1,4 @@
-# Lost Boy Scout Adventure — Codebase Summary
+********# Lost Boy Scout Adventure — Codebase Summary
 
 A simple Unity 2D top-down survival game where an AI-controlled boy scout must survive in a forest, avoid wolves, manage hunger/water/energy, and either reach the exit or get rescued by a helicopter.
 
@@ -479,3 +479,345 @@ Things you can add next:
 **Language:** C#
 **UI:** TextMeshPro
 **Generated:** 2026-04-23
+
+---
+
+# Distinction-Level Upgrade (2026-04-22)
+
+This section documents the intelligent-agent enhancements added on top
+of the prototype. The goal is to make the scout feel like a real
+autonomous agent: it **perceives**, **remembers**, **decides**, and
+**adapts**.
+
+## New scripts
+
+| Script | Purpose |
+|--------|---------|
+| `ScoutMemory.cs` | Learning system. Stores danger zones + known food / water / shelter / exit locations with decay and merging. Drives flee target selection and resource return-trips. |
+| `ScoutPerception.cs` | Real-world physics indicator. Vision **cone** (angle + range) + omni-directional **hearing**. Night reduces vision; rain reduces both vision and hearing. |
+| `ScoutDebugPanel.cs` | On-screen AI reasoning panel (TextMeshPro). Shows current state, reason, target, stats, environment flags, perception ranges, and memory counters. |
+| `GameRestartButton.cs` | Tiny helper that wires any UI Button to `GameManager.RestartGame()`. |
+
+## Updated scripts
+
+### `ScoutAI.cs` — now an intelligent-agent FSM
+
+- `[RequireComponent]` on `ScoutMemory` and `ScoutPerception` — automatically present on every scout.
+- Uses **perception** for all targets (`FindNearestVisibleWithTag` / `FindNearestSensedWithTag`) instead of omniscient `FindGameObjectsWithTag`.
+- Uses **memory** as a fallback: "If I can't see a shelter, do I *remember* one?"
+- LEARNING entry points clearly marked:
+  - `memory.RecordDanger(...)` inside every `EscapeDanger` transition.
+  - `memory.RememberShelter / RememberExit` inside `OnTriggerEnter2D`.
+  - `RecordVisibleResourcesToMemory()` runs every frame — anything in the vision cone is remembered.
+- **Memory-aware flee:** `ChooseFleeTarget` now penalises flee candidates that are inside a known danger zone (scout won't run back into the wolf's old territory).
+- **Weather affects stats:** `rainEnergyDrainMultiplier`, `rainWaterDrainMultiplier`.
+- **Weather + fatigue affect speed:** `GetEffectiveMoveSpeed` applies rain, night, and low-energy multipliers.
+- **FSM stability:** minimum state duration cooldown on non-critical transitions (`minStateDuration`) kills jitter. Critical states (EscapeDanger, GoToExit) bypass the cooldown.
+- Decision reason + target name exposed (`CurrentReason`, `CurrentTargetName`, `DangerDetected`) for the debug panel.
+- Stat-zero lose now reports *which* stat failed (`starvation` / `dehydration` / `exhaustion`).
+
+### `WolfAI.cs` — smarter predator
+
+- New state **`Investigate`** — wolf walks to last seen scout position instead of forgetting instantly.
+- **Vision cone** (`visionAngle`) with facing direction derived from movement; the scout can now sneak around behind the wolf.
+- **Night vision** multiplier — wolf senses slightly farther after dark (raises tension).
+- **Speed jitter** per patrol leg → unpredictability.
+- Wait time randomised by ±30%.
+
+### `GameManager.cs` — restart + unpredictability
+
+- `RestartGame()` reloads the current scene.
+- `ShowGameOverPanel()` reveals an optional panel when the game ends.
+- Auto-wires a `restartButton` in `Start()` if one is assigned.
+- `randomiseTimings` applies a jitter (±`timingJitter`) to day/night/rain/rescue timings so no two runs are identical.
+- Result text uses TMP rich-text colour for better readability.
+
+### `ItemPickup.cs`
+
+- On food/water pickup, calls `memory.RememberFood` / `RememberWater` so the scout remembers the spot even after the object is consumed.
+
+## How each distinction criterion is now demonstrated
+
+| Criterion | Where to point in viva |
+|-----------|------------------------|
+| **Perception** | Yellow vision cone gizmo on scout and orange cone on wolf; cyan hearing ring. |
+| **Decision making** | `ScoutAI.DecideState` with 8 prioritised branches and cooldown. |
+| **Searching / path behaviour** | Explore's 4-sample danger-aware target picker + memory-based return trips. |
+| **Learning** | `ScoutMemory` lists visibly grow in the Inspector; red danger circles appear in Scene view. |
+| **State-based behaviour** | `currentState` visible in Inspector + shown live in the debug panel. |
+| **Real-world physics** | Night shrinks vision; rain shrinks vision + hearing, slows movement, drains energy faster. |
+| **Alternative outcomes** | Wolf catch / stat-zero (3 sub-reasons) / exit reach / helicopter rescue / timing jitter. |
+| **Professionalism** | Debug panel + game-over panel + restart button + stat sliders + coloured result text. |
+
+## Inspector setup checklist (after pulling)
+
+1. **Scout GameObject** — `ScoutAI` will auto-add `ScoutMemory` and `ScoutPerception`. Expand them to tune vision / hearing / memory decay.
+2. **Canvas**
+   - Add a Panel for `gameOverPanel` (initially disabled). Put the `resultText` (TMP) and a `Button - TextMeshPro` inside. Drag both into `GameManager.gameOverPanel` and `GameManager.restartButton`.
+   - Alternatively, attach `GameRestartButton.cs` to any Button and you're done.
+   - Create a `TextMeshProUGUI` for the reasoning panel. Attach `ScoutDebugPanel` to its parent and drag the text + scout.
+3. **Tags** — make sure `Food`, `Water`, `Wolf`, `Shelter`, `Exit`, `Player` all exist.
+
+## Runtime tuning guidance
+
+| Knob | Try |
+|------|-----|
+| `ScoutPerception.baseVisionRange` | 6 – 9 |
+| `ScoutPerception.visionAngle` | 120 – 160 |
+| `ScoutPerception.nightVisionMultiplier` | 0.35 – 0.55 |
+| `ScoutMemory.dangerForgetTime` | 30 – 60 s |
+| `ScoutAI.minStateDuration` | 0.4 – 0.8 s |
+| `WolfAI.investigateDuration` | 3 – 6 s |
+| `WolfAI.visionAngle` | 140 – 180 |
+| `GameManager.timingJitter` | 0.2 – 0.4 |
+
+## Bugfix log — survival crisis vs. shelter
+
+**Symptom:** Scout survived wolf attacks but would sit inside the shelter at
+night and starve to death even when food/water were scattered around it.
+
+**Root cause:** `DecideState` tried food-search → water-search first, but if
+perception couldn't see any resource (night vision shrinks to ~45 %) and
+memory was empty, the branches didn't `return`. Execution fell through to
+the *GoToShelter* branch, which claimed the frame because it was night.
+Scout hugged the shelter, regenerated energy, and hunger drained to 0.
+
+**Fix (ScoutAI.DecideState):**
+- Computed `hungerCrisis` / `waterCrisis` booleans at the top of the body.
+- Guarded the GoToShelter branch with `!hungerCrisis && !waterCrisis` so
+  the scout never prefers rest over survival.
+- When the default Explore branch fires during a crisis, the reason string
+  is now `"HUNGRY - actively searching for food"` (or thirsty / both), so
+  the debug panel clearly shows that the agent is hunting for resources
+  even though no food is yet perceived or remembered.
+
+**Behaviour after fix:**
+- Night + hunger < 40 ⇒ scout skips shelter, starts map-wide Explore,
+  walks until its (smaller) night vision cone spots food, stores it in
+  memory, eats it, survives.
+- First successful food pickup is then remembered, so the next
+  crisis is solved directly by memory instead of random exploration.
+
+## Bugfix log — "ghost food" memory
+
+**Symptom:** Scout often died of starvation while pacing at the exact
+spot where it had eaten a food item earlier. Inspector showed
+`State = SearchFood`, `Reason = "Hunger low - using MEMORY to return to
+known food"`, but Hunger was ticking down to zero at that spot.
+
+**Root cause (2 parts):**
+
+1. `ItemPickup.OnTriggerEnter2D` *called* `memory.RememberFood()` just
+   before destroying the item. So after eating, the memory list still
+   contained that now-empty position. `TryGetNearest(knownFood)`
+   happily returned it, and the scout walked back to a ghost spot.
+2. Once the scout arrived at the ghost position, `MoveToward` saw it
+   was already there, so the scout stopped. Every frame
+   `DecideState` kept picking `SearchFood` with the same memory target,
+   so the scout stood still until Hunger hit zero.
+
+**Fix:**
+
+- `ScoutMemory` now exposes `ForgetNear(list, pos, radius)` plus the
+  convenience helpers `ForgetFoodNear(pos)` / `ForgetWaterNear(pos)`.
+- `ItemPickup.OnTriggerEnter2D` now calls `ForgetFoodNear` /
+  `ForgetWaterNear` instead of `RememberFood` / `RememberWater`.
+  Real learning stays in `ScoutAI.RecordVisibleResourcesToMemory` — the
+  correct place to add memories is when the resource is *seen*, not
+  when it is about to be destroyed.
+- `ScoutAI.ExecuteState` (SearchFood / SearchWater) now self-heals: if
+  the scout arrives at a memory-only target (no live Transform) and
+  nothing gets picked up, the memory point is forgotten on the spot,
+  freeing the next `DecideState` tick to pick a fresh target or
+  fallback to crisis-Explore.
+
+**Behaviour after fix:**
+- Scout eats food → that memory point disappears the same frame.
+- Scout never revisits an empty spot.
+- If, for any other reason, a memory target turns out to be empty on
+  arrival, the scout forgets it and immediately moves on.
+
+---
+
+# Behaviour Tree rebuild (2026-04-24)
+
+The FSMs driving both agents were replaced with a lightweight Behaviour
+Tree (BT) runtime. This was done in response to repeated gameplay
+evidence that the old priority-plus-cooldown FSM could not express the
+kinds of persistent, pre-emptable, failure-aware behaviour the
+assignment demanded.
+
+## Why a Behaviour Tree
+
+Problems the flat FSM could not cleanly solve:
+
+1. **Wolf "hira wenawa"** (wolf gets stuck in place). `WolfAI.PickNewPatrolTarget`
+   was sampling `homePosition + insideUnitCircle * patrolRange` (4 world
+   units). If the wolf started in the top of the map it never saw the
+   bottom half, so the scout could live on the opposite side unchallenged.
+2. **Scout "blinking" during flee.** `ChooseFleeTarget` was recomputed
+   every frame; with larger `dangerRange`/`fleeDistance` values, the
+   winning direction flickered frame-to-frame and the scout oscillated
+   in one spot.
+3. **Ghost memory starvation.** Even after the forget-on-pickup fix, the
+   FSM had no clean way to express *"try see, then try memory, then give
+   up and wander"* — it was always a priority chain with manual cooldowns.
+4. **Stuck against map edges.** When a flee target clamped into a
+   corner, the scout had no recovery behaviour.
+5. **Extensibility.** Each new behaviour added another `case` to the
+   switch and another priority rung in `DecideState`. Maintaining that
+   ordering by hand was becoming brittle.
+
+A BT fixes each of these with well-known primitives: **Selector**
+(priority OR), **Sequence** (guarded AND), **Running** propagation
+(actions commit across frames), and **decorators** (Inverter for NOT,
+Cooldown to rate-limit).
+
+## New files
+
+| File | Purpose |
+|------|---------|
+| `Assets/Scripts/AI/BehaviorTree.cs` | Runtime framework. `NodeStatus`, `BTNode`, `Selector`, `Sequence`, `ConditionLeaf`, `ActionLeaf`, `Inverter`, `Cooldown`, and a `BehaviorTree` wrapper that records the last-ticked path for debugging. |
+| `Assets/Scripts/AI/SteeringAgent.cs` | Shared movement helper. `MoveTowards` with arrival slow-down ring, world-bound clamping, a sliding-window stuck detector, `ApplyNudge` for un-wedging, and a reusable `ApplySeparation`. |
+| `Assets/Scripts/AI/WolfBrain.cs` | Wolf BT + blackboard. Catch / Chase / Investigate / Roam with last-seen bias. |
+| `Assets/Scripts/AI/ScoutBrain.cs` | Scout BT + blackboard. Critical / Exit / Danger / Hunger / Water / Shelter / Wander. |
+
+## Facade pattern
+
+`ScoutAI.cs` and `WolfAI.cs` were converted to **thin facades**:
+
+- Every `[SerializeField]` Inspector field that existed on the old FSM
+  is still there, so **no prefab relinking is required** and every
+  previously-tuned value is preserved.
+- Public properties used by other scripts (`scout.hunger`,
+  `scout.CurrentReason`, `wolf.currentState`, etc.) are still published
+  each frame.
+- `Start()` builds a config struct from the Inspector fields, constructs
+  the brain, and hands it the memory/perception/gameManager references.
+- `Update()` delegates to `brain.Tick()` and then mirrors the brain's
+  state back onto the facade's public fields.
+- One-shot guards (`fatalHandled`, `caughtScout`) stay on the facade so
+  the scene's win/lose UI can never fire twice.
+- `OnTriggerEnter2D` / `OnCollisionEnter2D` catch fallbacks stay on the
+  facade so any sprite-vs.-collider mismatch is still covered.
+
+## Scout tree
+
+```
+Selector Root
+  ├─ Sequence CriticalDanger   [WolfInCriticalRange -> RecordDanger -> FleeSticky]
+  ├─ Sequence GoToExit         [ExitInRange -> StatsSafe -> MoveToExit]
+  ├─ Sequence Danger           [WolfInDangerRange -> RecordDanger -> FleeSticky]
+  ├─ Sequence Hunger           [HungerCrisis -> Selector{ VisibleFood, MemoryFood, CrisisWander }]
+  ├─ Sequence Water            [WaterCrisis  -> Selector{ VisibleWater, MemoryWater, CrisisWander }]
+  ├─ Sequence Shelter          [NightOrRain -> !HungerCrisis -> !WaterCrisis -> Selector{ VisibleShelter, MemoryShelter }]
+  └─ Action   Wander           (default map-wide waypoint)
+```
+
+Priority is encoded by child order of the root Selector: the first
+Sequence whose guards pass runs, and any child returning **Running**
+"latches" so the scout commits to the action across frames until it
+finishes or a higher-priority branch pre-empts it. This replaces every
+hand-coded `minStateDuration` cooldown.
+
+Notable nodes:
+
+- **FleeSticky** — flees toward a cached target. Target is only
+  re-picked when the cooldown expires, the wolf has moved more than
+  `fleeRetargetWolfMove`, or the scout is almost at the waypoint.
+  Kills the "blinking in place" bug globally instead of just inside the
+  old `EscapeDanger` branch.
+- **MemoryMoveWithForgetOnArrival** — on arrival at a memory-only
+  resource target with no pickup fired, the memory point is forgotten
+  and the Sequence falls through to the next branch (CrisisWander) the
+  next frame. Ghost-food spots now self-heal everywhere.
+- **CrisisWander** — used by both hunger and water Sequences as the
+  last branch. Guarantees the crisis branch never falls through to
+  Shelter, so the scout keeps exploring instead of sitting safely and
+  starving.
+
+## Wolf tree
+
+```
+Selector Root
+  ├─ Sequence Catch        [InCatchRange -> DoCatch]              <-- one-shot lose
+  ├─ Sequence Chase        [CanSeeScout -> RememberLastSeen -> MoveToScout]
+  ├─ Sequence Investigate  [HasLastSeen && timer > 0 -> MoveToLastSeen]
+  └─ Action   Roam         (map-wide waypoint with last-seen bias)
+```
+
+Key change: **Roam samples waypoints from the whole world bounds**
+(clamped to `minX..maxX`, `minY..maxY`) instead of a small radius around
+`homePosition`. A 30% `lastSeenBiasChance` draws the candidate from a
+circle around the scout's last-seen position, so after losing sight the
+wolf still feels like it is hunting, not just ambling.
+
+The top-priority `Catch` Sequence runs a frame-by-frame distance check
+against `catchRange`, so the lose state fires reliably regardless of how
+the wolf/scout sprite and collider happen to overlap.
+
+## SteeringAgent — the shared movement layer
+
+`SteeringAgent` is a plain C# helper (not a MonoBehaviour). One instance
+is owned by each brain, binding that brain to a single `Transform` and
+the world bounds. It provides:
+
+- **MoveTowards** with an arrival slow-down ring (1 unit by default): as
+  the agent approaches its target, its effective speed is ramped down
+  linearly to 25% so it settles softly instead of overshooting and
+  bouncing. All movement is clamped to the world bounds.
+- **SampleStuck** / **HasBeenStuckFor** — a 0.25-second-resolution
+  sliding window of displacement. `HasBeenStuckFor(1.5f)` returns true
+  when the agent has drifted less than `stuckThreshold` (0.15 units)
+  for 1.5 seconds while pursuing a target. Brains react by re-picking a
+  waypoint and calling `ResetStuck`.
+- **ApplyNudge** — a one-shot perpendicular nudge for ~0.5 seconds. Used
+  after `HasBeenStuckFor` so the agent slides sideways out of a corner
+  instead of walking back into the thing it was fleeing.
+- **ApplySeparation** — soft push-apart when two agents overlap. The
+  scout uses this against the wolf during flee; the wolf doesn't need
+  it (it wants to overlap).
+
+Because stuck detection lives here, both the scout and the wolf get the
+same fix: the wolf no longer pins against the map edge when its roam
+waypoint clamps into a corner; the scout no longer stands still when
+its flee target pins against a wall.
+
+## Debug panel extension
+
+`ScoutDebugPanel.cs` now prints an extra **Active Node** line such as
+`Root/Danger/FleeSticky`. The path is produced by the tree's
+`BTContext.PathBuilder` as composites descend, so the examiner can see
+exactly which branch is Running this frame. Everything else on the
+panel (state, reason, stats, environment, memory counters) continues to
+work untouched because the facade still publishes the same public
+fields.
+
+## Behaviour guarantees (for the viva)
+
+- **Pre-emption** — a higher-priority Sequence can take over from a
+  lower-priority Running branch on the very next frame. Example:
+  Hunger-Wander is interrupted mid-stride if a wolf enters `dangerRange`.
+- **Commitment** — while no pre-empter fires, a Running action holds
+  the wheel, so the scout stops "changing its mind" every frame (the
+  old FSM's jitter symptom).
+- **Failure-aware sub-plans** — each crisis Sequence is a mini-plan
+  (visible ↓ memory ↓ crisis-wander). If the top rung fails, the next
+  rung is tried within the same frame, so the scout never "gives up" on
+  a crisis just because one approach didn't work.
+- **Explainability** — every node has a `DebugName`, and the currently
+  running path is a single-line string, so the reasoning panel reflects
+  the actual decision, not a hand-written narration of it.
+
+## Staged rollout
+
+Development was done in four independently-playable stages so there was
+always a running build to fall back to:
+
+1. **Framework.** `BehaviorTree.cs` + `SteeringAgent.cs` compiled with
+   no live references. Game still uses old FSM.
+2. **Wolf first.** `WolfBrain.cs` + `WolfAI.cs` facade. Wolf now roams
+   the whole map; scout still on old FSM.
+3. **Scout.** `ScoutBrain.cs` + `ScoutAI.cs` facade. Full BT game.
+4. **Polish.** Debug-panel active-node line + this document.
+

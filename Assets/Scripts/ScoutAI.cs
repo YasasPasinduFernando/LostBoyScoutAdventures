@@ -1,30 +1,39 @@
-using System.Collections;
-using System.Collections.Generic;
 using UnityEngine;
+using LostBoyScout.AI;
 
 /// <summary>
-/// ScoutAI - Main AI controller for the Lost Boy Scout in a 2D top-down survival game.
+/// ScoutAI - Thin facade over <see cref="ScoutBrain"/>.
 ///
-/// The scout uses a Finite State Machine (FSM) to decide what to do each frame
-/// based on hunger, water, energy, nearby dangers, and the time of day.
+/// The MonoBehaviour is responsible for things Unity needs (Inspector
+/// fields, triggers, component lifecycle), while every decision is made
+/// by a Behaviour Tree inside <see cref="ScoutBrain"/>.
 ///
-/// Required tags in your Unity project (Edit > Project Settings > Tags and Layers):
-///   - Food
-///   - Water
-///   - Wolf
-///   - Shelter
-///   - Exit
+/// The BT branches (in priority order):
+///   1. Critical danger (wolf very close)        -&gt; flee with cached target
+///   2. Go to exit (in range + stats safe)       -&gt; move to exit
+///   3. Normal danger (wolf in danger range)     -&gt; flee with cached target
+///   4. Hunger crisis                            -&gt; see / remember / crisis-wander
+///   5. Water crisis                             -&gt; see / remember / crisis-wander
+///   6. Shelter (night/rain AND not starving/thirsty) -&gt; see / remember
+///   7. Wander (map-wide random waypoint)        -&gt; default
 ///
-/// Attach this script to the Scout GameObject. See bottom of file for setup steps.
+/// Fixes vs. the old FSM:
+///   * Flee target is sticky (no more frame-by-frame blinking).
+///   * Memory-only resource targets self-heal on arrival (no more ghost
+///     food spots).
+///   * Crisis branches never fall through to shelter (no more "sit safely
+///     and starve").
+///   * Shared stuck detection (re-picks wander target and nudges).
 /// </summary>
 [RequireComponent(typeof(Rigidbody2D))]
+[RequireComponent(typeof(ScoutMemory))]
+[RequireComponent(typeof(ScoutPerception))]
 public class ScoutAI : MonoBehaviour
 {
-    // ---------------------------------------------------------------
-    // STATE MACHINE
-    // ---------------------------------------------------------------
+    // ===============================================================
+    // PUBLIC MIRRORED STATE (read by debug panel, visual controller)
+    // ===============================================================
 
-    // All the behaviours the scout can be in at any given moment.
     public enum State
     {
         Idle,
@@ -41,9 +50,30 @@ public class ScoutAI : MonoBehaviour
     [Header("Current State (read-only in play mode)")]
     public State currentState = State.Idle;
 
-    // ---------------------------------------------------------------
-    // SURVIVAL STATS (shown in Inspector)
-    // ---------------------------------------------------------------
+    [Tooltip("Reason string for the current decision (used by the debug panel).")]
+    public string CurrentReason = "";
+
+    [Tooltip("Friendly name of the current target (shown in debug panel).")]
+    public string CurrentTargetName = "";
+
+    [Tooltip("True if a wolf is currently perceived within danger range.")]
+    public bool DangerDetected = false;
+
+    /// <summary>Active BT path for the debug panel (e.g. Root/Danger/FleeSticky).</summary>
+    public string ActiveBTPath { get; private set; } = "";
+
+    /// <summary>True when an exit is remembered or currently visible.</summary>
+    public bool ExitKnown { get; private set; }
+    /// <summary>True when an exit is in the current field of view.</summary>
+    public bool ExitVisible { get; private set; }
+    /// <summary>Distance to the nearest known/visible exit; 0 when unknown.</summary>
+    public float ExitDistance { get; private set; }
+    /// <summary>Human-readable diagnosis of the exit decision this frame.</summary>
+    public string ExitDecision { get; private set; } = "No exit known";
+
+    // ===============================================================
+    // SURVIVAL STATS
+    // ===============================================================
 
     [Header("Survival Stats (0 - 100)")]
     [Range(0f, 100f)] public float hunger = 100f;
@@ -51,526 +81,433 @@ public class ScoutAI : MonoBehaviour
     [Range(0f, 100f)] public float energy = 100f;
 
     [Header("Drain Rates (per second)")]
-    public float hungerDrain = 1.5f;
-    public float waterDrain  = 2.0f;
-    public float energyDrain = 0.5f;
+    [SerializeField] private float hungerDrain = 1.5f;
+    [SerializeField] private float waterDrain  = 2.0f;
+    [SerializeField] private float energyDrain = 0.5f;
+
+    [Header("Weather Modifiers")]
+    [SerializeField, Tooltip("Energy drains faster when raining.")]
+    private float rainEnergyDrainMultiplier = 1.8f;
+    [SerializeField, Tooltip("Water drains SLOWER when raining (wet scout stays hydrated).")]
+    private float rainWaterDrainMultiplier  = 0.6f;
 
     [Header("Thresholds")]
-    [Tooltip("If hunger falls below this, scout searches for food.")]
-    public float hungerLowThreshold = 40f;
-    [Tooltip("If water falls below this, scout searches for water.")]
-    public float waterLowThreshold  = 40f;
-    [Tooltip("Stats are considered OK (safe to head for exit) above this value.")]
-    public float statsSafeThreshold = 50f;
+    [SerializeField, Tooltip("CRISIS. Below this, scout hunts food aggressively (visible + memory + crisis-wander).")]
+    private float hungerLowThreshold = 40f;
+    [SerializeField, Tooltip("CRISIS. Below this, scout hunts water aggressively (visible + memory + crisis-wander).")]
+    private float waterLowThreshold  = 40f;
+    [SerializeField, Tooltip("Stats above this are considered safe (exit allowed).")]
+    private float statsSafeThreshold = 50f;
+    [SerializeField, Tooltip("When in hunger/water crisis, wolf inside this panic range still forces danger response.")]
+    private float crisisWolfPanicRange = 3.2f;
 
-    // ---------------------------------------------------------------
+    [SerializeField, Tooltip("PROACTIVE. Below this, scout interrupts wander/shelter to eat VISIBLE or REMEMBERED food. Higher = more opportunistic.")]
+    private float hungerSeekThreshold = 70f;
+    [SerializeField, Tooltip("PROACTIVE. Below this, scout interrupts wander/shelter to drink VISIBLE or REMEMBERED water. Higher = more opportunistic.")]
+    private float waterSeekThreshold  = 70f;
+
+    // ===============================================================
     // MOVEMENT
-    // ---------------------------------------------------------------
+    // ===============================================================
 
     [Header("Movement")]
-    public float moveSpeed     = 3f;
-    public float arriveDistance = 0.2f;
+    [SerializeField] private float moveSpeed      = 3f;
+    [SerializeField] private float arriveDistance = 0.2f;
 
-    // ---------------------------------------------------------------
-    // DANGER DETECTION
-    // ---------------------------------------------------------------
+    [Header("Movement - Weather / Fatigue")]
+    [SerializeField, Range(0.2f, 1f), Tooltip("Speed multiplier when raining.")]
+    private float rainSpeedMultiplier     = 0.75f;
+    [SerializeField, Range(0.2f, 1f), Tooltip("Speed multiplier when night.")]
+    private float nightSpeedMultiplier    = 0.9f;
+    [SerializeField, Tooltip("Below this energy, the scout slows down.")]
+    private float lowEnergyThreshold      = 30f;
+    [SerializeField, Range(0.2f, 1f), Tooltip("Speed multiplier when exhausted.")]
+    private float lowEnergySpeedMultiplier = 0.7f;
+
+    // ===============================================================
+    // DANGER
+    // ===============================================================
 
     [Header("Danger")]
-    [Tooltip("If a wolf is closer than this, scout runs away (normal danger).")]
-    public float dangerRange = 4f;
+    [SerializeField, Tooltip("Wolf within this triggers EscapeDanger (normal).")]
+    private float dangerRange         = 4f;
+    [SerializeField, Tooltip("Wolf within this overrides EVERYTHING (even GoToExit).")]
+    private float criticalDangerRange = 2f;
+    [SerializeField, Tooltip("How far the scout aims when fleeing.")]
+    private float fleeDistance        = 5f;
+    [SerializeField, Tooltip("Nudge radius for overlap separation.")]
+    private float separationDistance  = 0.6f;
+    [SerializeField, Tooltip("Nudge strength per second.")]
+    private float separationStrength  = 3f;
 
-    [Tooltip("If a wolf is closer than this, escaping overrides EVERYTHING (even GoToExit).")]
-    public float criticalDangerRange = 2f;
+    [Header("Flee Stability (anti-flicker)")]
+    [SerializeField, Tooltip("After picking a flee point, keep using it for at least this many seconds.")]
+    private float fleeRetargetMinInterval = 0.35f;
+    [SerializeField, Tooltip("Re-pick flee direction if the wolf moved farther than this since the last pick.")]
+    private float fleeRetargetWolfMove = 1.25f;
+    [SerializeField, Tooltip("Re-pick when scout is within arriveDistance * this factor of the flee point.")]
+    private float fleeArrivedSlack = 1.75f;
 
-    [Tooltip("How far (units) away from the wolf the scout aims when fleeing.")]
-    public float fleeDistance = 5f;
-
-    [Tooltip("If a wolf gets closer than this, a gentle separation nudge is applied to avoid overlap.")]
-    public float separationDistance = 0.6f;
-
-    [Tooltip("How strong the separation nudge is (units per second).")]
-    public float separationStrength = 3f;
-
-    // ---------------------------------------------------------------
+    // ===============================================================
     // EXIT
-    // ---------------------------------------------------------------
+    // ===============================================================
 
     [Header("Exit")]
-    [Tooltip("Scout can head for exit if Exit is within this range AND stats are safe.")]
-    public float exitDetectRange = 8f;
+    [SerializeField, Tooltip("Scout will commit to Exit if within this range AND stats safe.")]
+    private float exitDetectRange = 8f;
 
-    // ---------------------------------------------------------------
-    // EXPLORE BEHAVIOUR
-    // ---------------------------------------------------------------
+    [SerializeField, Tooltip("When in a hunger/water crisis, the exit is taken as a survival lifeline if within this range, even if stats are below the safe threshold.")]
+    private float exitLifelineRange = 6f;
+    [SerializeField, Tooltip("In crisis, if no exit is visible/remembered, scout may globally probe nearest Exit within this range as an emergency lifeline target.")]
+    private float exitEmergencyProbeRange = 18f;
+    [SerializeField, Tooltip("Peckish (seek) mode: max distance to nearest tagged Food/Water for a global nearest probe before random explore.")]
+    private float resourceSeekProbeRange = 36f;
+    [SerializeField, Tooltip("Crisis mode minimum cap; actual reach uses max(this, map diagonal) so pickups anywhere on the map can be targeted.")]
+    private float resourceEmergencyProbeRange = 28f;
+
+    // ===============================================================
+    // EXPLORE
+    // ===============================================================
 
     [Header("Explore")]
-    [Tooltip("Radius of the random wander target around the scout.")]
-    public float exploreRadius    = 5f;
-    [Tooltip("Time before picking a new random wander target.")]
-    public float exploreChangeTime = 3f;
+    [SerializeField] private float exploreRadius     = 5f;
+    [SerializeField] private float exploreChangeTime = 3f;
+    [SerializeField, Tooltip("Faster target refresh while hunting for food/water.")]
+    private float crisisExploreChangeTime = 2f;
 
-    // ---------------------------------------------------------------
-    // WORLD BOUNDS (keeps the scout inside the visible map)
-    // ---------------------------------------------------------------
+    // ===============================================================
+    // WORLD BOUNDS
+    // ===============================================================
 
     [Header("World Bounds")]
-    [Tooltip("Left edge of the playable area (world X).")]
-    public float minX = -10f;
-    [Tooltip("Right edge of the playable area (world X).")]
-    public float maxX =  10f;
-    [Tooltip("Bottom edge of the playable area (world Y).")]
-    public float minY = -5f;
-    [Tooltip("Top edge of the playable area (world Y).")]
-    public float maxY =  5f;
+    [SerializeField, Tooltip("If true, min/max world bounds are auto-read from a map SpriteRenderer at runtime so Scout/Wolf/Camera stay in the same playable rectangle.")]
+    private bool autoBoundsFromMap = true;
+    [SerializeField, Tooltip("Optional explicit map SpriteRenderer. If empty, the largest SpriteRenderer in scene is used.")]
+    private SpriteRenderer mapRenderer;
+    [SerializeField] private float minX = -10f;
+    [SerializeField] private float maxX =  10f;
+    [SerializeField] private float minY = -5f;
+    [SerializeField] private float maxY =  5f;
 
-    // ---------------------------------------------------------------
-    // GAME MANAGER LINK
-    // ---------------------------------------------------------------
+    // ===============================================================
+    // STUCK RECOVERY
+    // ===============================================================
 
-    [Header("Game Manager (optional)")]
-    [Tooltip("Leave empty to auto-find a GameManager in the scene.")]
+    [Header("Stuck Recovery")]
+    [SerializeField, Tooltip("Seconds of negligible movement before picking a fresh wander target + nudge.")]
+    private float stuckRepickSeconds = 1.5f;
+
+    // ===============================================================
+    // LINKS
+    // ===============================================================
+
+    [Header("Links (optional - auto-found)")]
     public GameManager gameManager;
 
-    // ---------------------------------------------------------------
+    // ===============================================================
     // INTERNAL
-    // ---------------------------------------------------------------
+    // ===============================================================
 
-    private Vector2 currentTarget;      // point the scout is currently moving toward
-    private float   exploreTimer;       // when to pick a new wander target
-    private Transform activeTargetTr;   // transform we are chasing (food/water/etc.)
+    private ScoutMemory     memory;
+    private ScoutPerception perception;
+    private ScoutBrain      brain;
+    private ScoutBrainState brainState;
 
-    // ---------------------------------------------------------------
-    // UNITY LIFECYCLE
-    // ---------------------------------------------------------------
+    // One-shot guard so a fatal condition (starvation, dehydration,
+    // exhaustion, wolf catch) is processed exactly once, no matter how
+    // many frames or trigger callbacks fire in the same instant.
+    private bool fatalHandled = false;
+
+    // ===============================================================
+    // LIFECYCLE
+    // ===============================================================
 
     private void Start()
     {
-        if (gameManager == null)
-        {
-            gameManager = FindObjectOfType<GameManager>();
-        }
+        if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
+        memory     = GetComponent<ScoutMemory>();
+        perception = GetComponent<ScoutPerception>();
 
-        // Make the scout kinematic so physics forces never push it around.
-        // Movement is done manually via transform.position in MoveToward().
-        // Colliders still work and triggers still fire normally.
+        TryAutoAssignBoundsFromMap();
+        SanitizeThresholds();
+
         Rigidbody2D rb = GetComponent<Rigidbody2D>();
-        if (rb != null)
+        if (rb != null) rb.bodyType = RigidbodyType2D.Kinematic;
+
+        ScoutConfig cfg = new ScoutConfig
         {
-            rb.bodyType = RigidbodyType2D.Kinematic;
-        }
+            hungerLowThreshold = hungerLowThreshold,
+            waterLowThreshold  = waterLowThreshold,
+            statsSafeThreshold = statsSafeThreshold,
+            crisisWolfPanicRange = crisisWolfPanicRange,
+            hungerSeekThreshold = hungerSeekThreshold,
+            waterSeekThreshold  = waterSeekThreshold,
+
+            moveSpeed       = moveSpeed,
+            arriveDistance  = arriveDistance,
+            rainSpeedMultiplier     = rainSpeedMultiplier,
+            nightSpeedMultiplier    = nightSpeedMultiplier,
+            lowEnergyThreshold      = lowEnergyThreshold,
+            lowEnergySpeedMultiplier = lowEnergySpeedMultiplier,
+
+            dangerRange         = dangerRange,
+            criticalDangerRange = criticalDangerRange,
+            fleeDistance        = fleeDistance,
+            separationDistance  = separationDistance,
+            separationStrength  = separationStrength,
+            fleeRetargetMinInterval = fleeRetargetMinInterval,
+            fleeRetargetWolfMove    = fleeRetargetWolfMove,
+            fleeArrivedSlack        = fleeArrivedSlack,
+
+            exitDetectRange   = exitDetectRange,
+            exitLifelineRange = exitLifelineRange,
+            exitEmergencyProbeRange = exitEmergencyProbeRange,
+            resourceSeekProbeRange = resourceSeekProbeRange,
+            resourceEmergencyProbeRange = resourceEmergencyProbeRange,
+            exploreRadius     = exploreRadius,
+            exploreChangeTime = exploreChangeTime,
+            crisisExploreChangeTime = crisisExploreChangeTime,
+
+            stuckRepickSeconds = stuckRepickSeconds,
+
+            minX = minX, maxX = maxX, minY = minY, maxY = maxY,
+        };
+
+        brainState = new ScoutBrainState();
+        brain      = new ScoutBrain(this, transform, cfg, brainState, memory, perception);
+        brain.SetGameManager(gameManager);
 
         currentState = State.Idle;
-        PickNewExploreTarget();
+    }
+
+    /// <summary>
+    /// Scene/prefab drift guard.
+    ///
+    /// Unity can deserialize newly added serialized fields as 0 on older
+    /// scene/prefab data. If that happens, seek/crisis thresholds become
+    /// invalid and the scout may stay in Explore until death.
+    ///
+    /// This method normalizes thresholds to sane ranges at runtime so the
+    /// BT always has valid decision gates.
+    /// </summary>
+    private void SanitizeThresholds()
+    {
+        // Hard minimum defaults if fields were deserialized as zero.
+        if (hungerLowThreshold <= 0f) hungerLowThreshold = 40f;
+        if (waterLowThreshold  <= 0f) waterLowThreshold  = 40f;
+        if (hungerSeekThreshold <= 0f) hungerSeekThreshold = 70f;
+        if (waterSeekThreshold  <= 0f) waterSeekThreshold  = 70f;
+        if (statsSafeThreshold <= 0f) statsSafeThreshold = 50f;
+
+        // Keep values inside sensible range and preserve ordering.
+        hungerLowThreshold  = Mathf.Clamp(hungerLowThreshold, 5f, 95f);
+        waterLowThreshold   = Mathf.Clamp(waterLowThreshold, 5f, 95f);
+        hungerSeekThreshold = Mathf.Clamp(hungerSeekThreshold, hungerLowThreshold + 1f, 100f);
+        waterSeekThreshold  = Mathf.Clamp(waterSeekThreshold,  waterLowThreshold + 1f, 100f);
+        statsSafeThreshold  = Mathf.Clamp(statsSafeThreshold, 15f, 95f);
+
+        if (exitEmergencyProbeRange <= 0f) exitEmergencyProbeRange = 18f;
+        if (resourceSeekProbeRange <= 0f) resourceSeekProbeRange = 36f;
+        if (resourceEmergencyProbeRange <= 0f) resourceEmergencyProbeRange = 28f;
+        if (crisisWolfPanicRange <= 0f) crisisWolfPanicRange = 3.2f;
+    }
+
+    private void TryAutoAssignBoundsFromMap()
+    {
+        if (!autoBoundsFromMap) return;
+
+        SpriteRenderer chosen = mapRenderer;
+        if (chosen == null)
+        {
+            SpriteRenderer[] all = FindObjectsByType<SpriteRenderer>(FindObjectsSortMode.None);
+            float bestArea = -1f;
+            for (int i = 0; i < all.Length; i++)
+            {
+                SpriteRenderer sr = all[i];
+                if (sr == null || sr.sprite == null) continue;
+                if (sr.GetComponentInParent<Canvas>() != null) continue;
+                if (!LooksLikeWorldMap(sr)) continue;
+
+                Bounds b = sr.bounds;
+                float area = b.size.x * b.size.y;
+                if (area > bestArea)
+                {
+                    bestArea = area;
+                    chosen = sr;
+                }
+            }
+        }
+
+        if (chosen == null) return;
+
+        Bounds mapBounds = chosen.bounds;
+        minX = mapBounds.min.x;
+        maxX = mapBounds.max.x;
+        minY = mapBounds.min.y;
+        maxY = mapBounds.max.y;
+    }
+
+    private static bool LooksLikeWorldMap(SpriteRenderer sr)
+    {
+        if (sr.CompareTag("MapBounds")) return true;
+
+        string n = sr.gameObject.name.ToLowerInvariant();
+        bool nameLooksLikeMap =
+            n.Contains("map") ||
+            n.Contains("jungle") ||
+            n.Contains("background") ||
+            n.Contains("terrain") ||
+            n.Contains("ground") ||
+            n.Contains("floor");
+        if (!nameLooksLikeMap) return false;
+
+        Bounds b = sr.bounds;
+        return b.size.x >= 10f && b.size.y >= 10f;
     }
 
     private void Update()
     {
-        // 1) Check global game state first (Win / Lose override everything).
+        // Self-terminating guards: once the scout is dead/won, Update
+        // is a no-op so no trigger callback or stale BT tick can flip
+        // the state back. The facade's own state is the authority.
+        if (fatalHandled)               return;
+        if (currentState == State.Win)  return;
+        if (currentState == State.Lose) return;
+
         if (gameManager != null)
         {
             if (gameManager.win)  { currentState = State.Win;  return; }
             if (gameManager.lose) { currentState = State.Lose; return; }
         }
 
-        // 2) Update stats.
         UpdateStats();
+        if (CheckFatalStats()) return;
 
-        // 3) If any stat hits 0, the scout loses.
-        if (hunger <= 0f || water <= 0f || energy <= 0f)
+        brain?.Tick(Time.deltaTime);
+
+        if (brainState != null)
         {
-            currentState = State.Lose;
-            if (gameManager != null) gameManager.TriggerLose();
-            return;
+            CurrentReason     = brainState.Reason;
+            CurrentTargetName = brainState.TargetName;
+            DangerDetected    = brainState.DangerDetected;
+            ActiveBTPath      = brainState.ActivePath;
+
+            ExitKnown    = brainState.ExitKnown;
+            ExitVisible  = brainState.ExitVisible;
+            ExitDistance = brainState.ExitDistance;
+            ExitDecision = brainState.ExitDecision;
+
+            currentState = MapLabelToState(brainState.StateLabel);
         }
-
-        // 4) Decide which state to be in.
-        DecideState();
-
-        // 5) Act on the current state.
-        ExecuteState();
     }
 
-    // ---------------------------------------------------------------
-    // STAT UPDATES
-    // ---------------------------------------------------------------
+    private static State MapLabelToState(string label)
+    {
+        switch (label)
+        {
+            case "Explore":      return State.Explore;
+            case "SearchFood":   return State.SearchFood;
+            case "SearchWater":  return State.SearchWater;
+            case "EscapeDanger": return State.EscapeDanger;
+            case "GoToShelter":  return State.GoToShelter;
+            case "GoToExit":     return State.GoToExit;
+            default:             return State.Idle;
+        }
+    }
+
+    // ===============================================================
+    // STATS + FATAL HANDLING
+    // ===============================================================
 
     private void UpdateStats()
     {
-        hunger -= hungerDrain * Time.deltaTime;
-        water  -= waterDrain  * Time.deltaTime;
-        energy -= energyDrain * Time.deltaTime;
+        float hDrain = hungerDrain;
+        float wDrain = waterDrain;
+        float eDrain = energyDrain;
+
+        if (gameManager != null && gameManager.isRaining)
+        {
+            wDrain *= rainWaterDrainMultiplier;
+            eDrain *= rainEnergyDrainMultiplier;
+        }
+
+        hunger -= hDrain * Time.deltaTime;
+        water  -= wDrain * Time.deltaTime;
+        energy -= eDrain * Time.deltaTime;
 
         hunger = Mathf.Clamp(hunger, 0f, 100f);
         water  = Mathf.Clamp(water,  0f, 100f);
         energy = Mathf.Clamp(energy, 0f, 100f);
     }
 
-    // ---------------------------------------------------------------
-    // STATE SELECTION
-    // ---------------------------------------------------------------
-
-    // Priority (highest first):
-    //   1. EscapeDanger  - wolf is EXTREMELY close (criticalDangerRange)
-    //   2. GoToExit      - exit within range AND stats safe  (WIN FIRST!)
-    //      - Also: if already going to exit, keep going (no flicker)
-    //   3. EscapeDanger  - wolf within normal dangerRange
-    //   4. SearchFood    - hunger too low
-    //   5. SearchWater   - water too low
-    //   6. GoToShelter   - it is night OR it is raining
-    //   7. Explore       - default behaviour
-    private void DecideState()
+    /// <summary>
+    /// Returns true if any survival stat hit zero this frame, AND routes
+    /// through the one-shot TriggerLose() helper so the UI always fires.
+    /// </summary>
+    private bool CheckFatalStats()
     {
-        // Pre-compute nearby info once so we don't scan the scene multiple times.
-        Transform wolf       = FindNearestWithTag("Wolf");
-        float     distToWolf = (wolf != null)
-            ? Vector2.Distance(transform.position, wolf.position)
-            : Mathf.Infinity;
-
-        Transform exit       = FindNearestWithTag("Exit");
-        float     distToExit = (exit != null)
-            ? Vector2.Distance(transform.position, exit.position)
-            : Mathf.Infinity;
-
-        bool statsSafe   = hunger > statsSafeThreshold
-                        && water  > statsSafeThreshold
-                        && energy > statsSafeThreshold;
-
-        bool exitInRange = exit != null && distToExit <= exitDetectRange;
-
-        // 1) CRITICAL danger - the wolf is almost on top of the scout.
-        //    This is the ONLY thing that overrides heading to the exit.
-        if (wolf != null && distToWolf <= criticalDangerRange)
-        {
-            currentState   = State.EscapeDanger;
-            activeTargetTr = wolf;
-            return;
-        }
-
-        // 2) Commitment: if we are already going to the exit and it is still
-        //    valid, stick with it. This stops the scout from flip-flopping
-        //    between GoToExit and other states right before winning.
-        if (currentState == State.GoToExit && exit != null && statsSafe)
-        {
-            activeTargetTr = exit;
-            return;
-        }
-
-        // 3) Exit is reachable right now AND stats are safe -> go for the WIN.
-        //    This now beats food/water/shelter so the scout actually escapes.
-        if (exitInRange && statsSafe)
-        {
-            currentState   = State.GoToExit;
-            activeTargetTr = exit;
-            return;
-        }
-
-        // 4) Normal danger - wolf close but not critically close.
-        if (wolf != null && distToWolf <= dangerRange)
-        {
-            currentState   = State.EscapeDanger;
-            activeTargetTr = wolf;
-            return;
-        }
-
-        // 5) Hunger.
-        if (hunger < hungerLowThreshold)
-        {
-            Transform food = FindNearestWithTag("Food");
-            if (food != null)
-            {
-                currentState   = State.SearchFood;
-                activeTargetTr = food;
-                return;
-            }
-        }
-
-        // 6) Water.
-        if (water < waterLowThreshold)
-        {
-            Transform w = FindNearestWithTag("Water");
-            if (w != null)
-            {
-                currentState   = State.SearchWater;
-                activeTargetTr = w;
-                return;
-            }
-        }
-
-        // 7) Night OR Rain -> shelter.
-        if (gameManager != null && (gameManager.isNight || gameManager.isRaining))
-        {
-            Transform shelter = FindNearestWithTag("Shelter");
-            if (shelter != null)
-            {
-                currentState   = State.GoToShelter;
-                activeTargetTr = shelter;
-                return;
-            }
-        }
-
-        // 8) Default -> Explore.
-        currentState   = State.Explore;
-        activeTargetTr = null;
-    }
-
-    // ---------------------------------------------------------------
-    // STATE EXECUTION
-    // ---------------------------------------------------------------
-
-    private void ExecuteState()
-    {
-        switch (currentState)
-        {
-            case State.Idle:
-                // Do nothing, just stand still.
-                break;
-
-            case State.Explore:
-                DoExplore();
-                break;
-
-            case State.SearchFood:
-            case State.SearchWater:
-            case State.GoToShelter:
-            case State.GoToExit:
-                // All of these are "move toward the active target" behaviours.
-                if (activeTargetTr != null)
-                {
-                    MoveToward(activeTargetTr.position);
-                }
-                break;
-
-            case State.EscapeDanger:
-                if (activeTargetTr != null)
-                {
-                    // Pick the best flee direction that ACTUALLY increases
-                    // distance from the wolf AND stays inside the world.
-                    // This prevents the scout from getting stuck against a
-                    // map edge when the direct escape direction is blocked.
-                    Vector2 fleeTarget = ChooseFleeTarget(activeTargetTr.position);
-                    MoveToward(fleeTarget);
-
-                    // If the wolf is already touching the scout, gently push
-                    // the scout further away to avoid overlap / getting stuck.
-                    ApplySeparation(activeTargetTr);
-                }
-                break;
-
-            case State.Win:
-            case State.Lose:
-                // Game over - scout stops.
-                break;
-        }
-    }
-
-    // ---------------------------------------------------------------
-    // MOVEMENT HELPERS
-    // ---------------------------------------------------------------
-
-    private void MoveToward(Vector2 target)
-    {
-        // Make sure the destination itself is inside the world.
-        target = ClampToWorld(target);
-
-        Vector2 newPos = Vector2.MoveTowards(
-            transform.position,
-            target,
-            moveSpeed * Time.deltaTime);
-
-        // Final safety clamp - the scout can never end up outside the map.
-        transform.position = ClampToWorld(newPos);
-    }
-
-    private void DoExplore()
-    {
-        exploreTimer -= Time.deltaTime;
-
-        if (exploreTimer <= 0f ||
-            Vector2.Distance(transform.position, currentTarget) < arriveDistance)
-        {
-            PickNewExploreTarget();
-        }
-
-        MoveToward(currentTarget);
-    }
-
-    private void PickNewExploreTarget()
-    {
-        Vector2 randomOffset = Random.insideUnitCircle * exploreRadius;
-        currentTarget = (Vector2)transform.position + randomOffset;
-
-        // Keep wander targets inside the map.
-        currentTarget = ClampToWorld(currentTarget);
-
-        exploreTimer  = exploreChangeTime;
+        if (hunger <= 0f) { TriggerLose("Starved");    return true; }
+        if (water  <= 0f) { TriggerLose("Dehydrated"); return true; }
+        if (energy <= 0f) { TriggerLose("Exhausted");  return true; }
+        return false;
     }
 
     /// <summary>
-    /// Clamps a position so that it stays within [minX..maxX] and [minY..maxY].
-    /// Used everywhere the scout tries to move or pick a target.
+    /// Central lose entry-point. Guaranteed one-shot.
     /// </summary>
-    private Vector2 ClampToWorld(Vector2 pos)
+    public void TriggerLose(string reason)
     {
-        pos.x = Mathf.Clamp(pos.x, minX, maxX);
-        pos.y = Mathf.Clamp(pos.y, minY, maxY);
-        return pos;
+        if (fatalHandled) return;
+        fatalHandled = true;
+
+        currentState      = State.Lose;
+        CurrentReason     = reason;
+        CurrentTargetName = "-";
+        DangerDetected    = false;
+
+        if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
+
+        if (gameManager != null) gameManager.LoseGame(reason);
+        else Debug.LogWarning("ScoutAI.TriggerLose: no GameManager found, UI cannot be shown. Reason: " + reason);
     }
 
-    /// <summary>
-    /// Picks the best flee target given the wolf's current position.
-    ///
-    /// It tries the direct "away from wolf" direction first, and if the
-    /// clamped result would pin the scout against a wall, it tries
-    /// rotated alternatives (perpendicular and other angles).
-    /// It picks whichever valid candidate moves the scout the FURTHEST
-    /// from the wolf. If every candidate is blocked by walls, it falls
-    /// back to heading toward the center of the map.
-    /// </summary>
-    private Vector2 ChooseFleeTarget(Vector2 wolfPos)
-    {
-        Vector2 myPos = transform.position;
+    // ===============================================================
+    // TRIGGERS
+    // ===============================================================
 
-        // Base "straight away from wolf" direction.
-        Vector2 awayDir = myPos - wolfPos;
-        if (awayDir.sqrMagnitude < 0.0001f)
-        {
-            // If the scout is exactly on top of the wolf, just pick a direction.
-            awayDir = Vector2.right;
-        }
-        awayDir = awayDir.normalized;
-
-        // Candidate angles (degrees) to try, relative to the straight-away direction.
-        // 0 = direct away, positive = rotate left, negative = rotate right.
-        float[] angles = { 0f, 30f, -30f, 60f, -60f, 90f, -90f, 120f, -120f, 150f, -150f };
-
-        Vector2 bestTarget     = myPos;
-        float   bestDistToWolf = Vector2.Distance(myPos, wolfPos);
-        bool    foundValid     = false;
-
-        foreach (float angle in angles)
-        {
-            Vector2 dir       = RotateVector(awayDir, angle);
-            Vector2 candidate = myPos + dir * fleeDistance;
-            candidate         = ClampToWorld(candidate);
-
-            // Skip candidates that are basically the same spot (clamped against a wall).
-            if (Vector2.Distance(candidate, myPos) < 0.1f) continue;
-
-            float distFromWolf = Vector2.Distance(candidate, wolfPos);
-
-            // Only accept targets that actually increase distance from wolf.
-            if (distFromWolf > bestDistToWolf)
-            {
-                bestDistToWolf = distFromWolf;
-                bestTarget     = candidate;
-                foundValid     = true;
-            }
-        }
-
-        // Fallback: no direction worked -> run toward the middle of the map.
-        if (!foundValid)
-        {
-            Vector2 center = new Vector2((minX + maxX) * 0.5f, (minY + maxY) * 0.5f);
-            bestTarget = ClampToWorld(center);
-        }
-
-        return bestTarget;
-    }
-
-    /// <summary>
-    /// Rotates a 2D vector by the given angle (in degrees).
-    /// </summary>
-    private static Vector2 RotateVector(Vector2 v, float degrees)
-    {
-        float rad = degrees * Mathf.Deg2Rad;
-        float c   = Mathf.Cos(rad);
-        float s   = Mathf.Sin(rad);
-        return new Vector2(v.x * c - v.y * s, v.x * s + v.y * c);
-    }
-
-    /// <summary>
-    /// If the given threat is closer than `separationDistance`, nudge the
-    /// scout a small amount further away. This prevents the scout from
-    /// getting stuck overlapping the wolf when both are kinematic.
-    /// </summary>
-    private void ApplySeparation(Transform threat)
-    {
-        if (threat == null) return;
-
-        Vector2 myPos     = transform.position;
-        Vector2 threatPos = threat.position;
-        float   dist      = Vector2.Distance(myPos, threatPos);
-
-        if (dist < separationDistance && dist > 0.0001f)
-        {
-            Vector2 pushDir = (myPos - threatPos).normalized;
-            Vector2 newPos  = myPos + pushDir * separationStrength * Time.deltaTime;
-            transform.position = ClampToWorld(newPos);
-        }
-    }
-
-    // ---------------------------------------------------------------
-    // TARGET SEARCH
-    // ---------------------------------------------------------------
-
-    private Transform FindNearestWithTag(string tag)
-    {
-        GameObject[] objects = GameObject.FindGameObjectsWithTag(tag);
-        if (objects == null || objects.Length == 0) return null;
-
-        Transform nearest = null;
-        float bestDist = float.MaxValue;
-        Vector2 myPos = transform.position;
-
-        foreach (GameObject go in objects)
-        {
-            float d = Vector2.Distance(myPos, go.transform.position);
-            if (d < bestDist)
-            {
-                bestDist = d;
-                nearest  = go.transform;
-            }
-        }
-
-        return nearest;
-    }
-
-    // ---------------------------------------------------------------
-    // TRIGGER HANDLING
-    // ---------------------------------------------------------------
-    //
-    // When the scout physically touches a Food / Water / Shelter / Exit
-    // object, we refill stats or trigger win. Make sure:
-    //   - The scout has a Collider2D (e.g. CircleCollider2D) and Rigidbody2D.
-    //   - Food / Water / Shelter / Exit colliders have "Is Trigger" = true.
-    //
     private void OnTriggerEnter2D(Collider2D other)
     {
-        // NOTE: Food and Water pickups are handled by ItemPickup.cs on those
-        // items themselves. Here we only handle Shelter and Exit.
+        if (fatalHandled || currentState == State.Lose || currentState == State.Win) return;
+
         if (other.CompareTag("Shelter"))
         {
-            // Resting at shelter restores energy while overlapping.
-            // Handled in OnTriggerStay2D below, nothing to do on entry.
+            if (memory != null) memory.RememberShelter(other.transform.position);
         }
         else if (other.CompareTag("Exit"))
         {
-            // Reaching the exit with safe stats means the scout escapes the forest!
-            if (hunger > statsSafeThreshold &&
-                water  > statsSafeThreshold &&
-                energy > statsSafeThreshold)
-            {
-                currentState = State.Win;
-                if (gameManager != null)
-                {
-                    gameManager.WinGame("The scout escaped the forest!");
-                }
-            }
+            if (memory != null) memory.RememberExit(other.transform.position);
+
+            // Reaching the Exit physically IS the success condition for
+            // this survival sim. The old stats gate ("only win if
+            // hunger/water/energy all > 50") caused the unfair
+            // "GAME OVER - Starved" outcome where the scout collapsed on
+            // top of the exit tile because a lower-priority branch had
+            // already decided the exit was not allowed.
+            //
+            // The BT decides WHEN to approach the exit (that is where
+            // the stats-based judgement belongs). Once the agent is
+            // actually on the trigger, it wins.
+            currentState  = State.Win;
+            fatalHandled  = true;
+            CurrentReason = "Escaped the forest!";
+            if (gameManager != null) gameManager.WinGame("Escaped the forest!");
         }
     }
 
     private void OnTriggerStay2D(Collider2D other)
     {
+        if (fatalHandled || currentState == State.Lose || currentState == State.Win) return;
+
         if (other.CompareTag("Shelter"))
         {
             energy += 10f * Time.deltaTime;
@@ -578,22 +515,31 @@ public class ScoutAI : MonoBehaviour
         }
     }
 
-    // ---------------------------------------------------------------
-    // DEBUG GIZMOS (visible only in Scene view)
-    // ---------------------------------------------------------------
+    // ===============================================================
+    // GIZMOS
+    // ===============================================================
 
     private void OnDrawGizmosSelected()
     {
         Gizmos.color = Color.red;
         Gizmos.DrawWireSphere(transform.position, dangerRange);
 
+        Gizmos.color = new Color(1f, 0.3f, 0.3f);
+        Gizmos.DrawWireSphere(transform.position, criticalDangerRange);
+
         Gizmos.color = Color.green;
         Gizmos.DrawWireSphere(transform.position, exitDetectRange);
+
+        // Lifeline exit range: while starving/thirsty, the scout grabs
+        // the exit if it is inside this smaller ring even without safe
+        // stats. Drawn in orange so it is visibly distinct from the
+        // normal exitDetectRange green ring.
+        Gizmos.color = new Color(1f, 0.6f, 0.2f);
+        Gizmos.DrawWireSphere(transform.position, exitLifelineRange);
 
         Gizmos.color = Color.yellow;
         Gizmos.DrawWireSphere(transform.position, exploreRadius);
 
-        // World bounds rectangle (white).
         Gizmos.color = Color.white;
         Vector3 topLeft     = new Vector3(minX, maxY, 0f);
         Vector3 topRight    = new Vector3(maxX, maxY, 0f);
@@ -603,5 +549,20 @@ public class ScoutAI : MonoBehaviour
         Gizmos.DrawLine(topRight,    bottomRight);
         Gizmos.DrawLine(bottomRight, bottomLeft);
         Gizmos.DrawLine(bottomLeft,  topLeft);
+    }
+
+    private void OnValidate()
+    {
+        // Keep threshold ordering valid while tuning in Inspector.
+        hungerLowThreshold  = Mathf.Clamp(hungerLowThreshold, 5f, 95f);
+        waterLowThreshold   = Mathf.Clamp(waterLowThreshold, 5f, 95f);
+        hungerSeekThreshold = Mathf.Clamp(hungerSeekThreshold, hungerLowThreshold + 1f, 100f);
+        waterSeekThreshold  = Mathf.Clamp(waterSeekThreshold,  waterLowThreshold + 1f, 100f);
+        statsSafeThreshold  = Mathf.Clamp(statsSafeThreshold, 15f, 95f);
+
+        if (exitEmergencyProbeRange < 0f) exitEmergencyProbeRange = 0f;
+        if (resourceSeekProbeRange < 0f) resourceSeekProbeRange = 0f;
+        if (resourceEmergencyProbeRange < 0f) resourceEmergencyProbeRange = 0f;
+        if (crisisWolfPanicRange < 0f) crisisWolfPanicRange = 0f;
     }
 }

@@ -103,3 +103,11 @@ Icon
 .env.local
 *.pem
 *.key
+
+# =============================================================================
+# PNG policy
+# Ignore all PNGs except required sprite assets
+# =============================================================================
+*.png
+!/[Aa]ssets/[Ss]prites/
+!/[Aa]ssets/[Ss]prites/**/*.png
