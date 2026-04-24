@@ -30,21 +30,34 @@ public class ItemPickup : MonoBehaviour
         // Only react to the scout (tagged "Player").
         if (!other.CompareTag("Player")) return;
 
-        // Find the ScoutAI script on the scout.
         ScoutAI scout = other.GetComponent<ScoutAI>();
-        if (scout == null) return; // safety check
+        if (scout == null) return;
 
-        // Restore the correct stat.
+        // BUGFIX: Remove this spot from the scout's memory. Previously we
+        // called RememberFood/RememberWater here, which meant that after
+        // eating an item the memory still claimed there was food at that
+        // exact spot. The scout would then walk back to a "ghost" food
+        // position, find nothing, stand there and starve.
+        //
+        // Real learning happens in ScoutAI.RecordVisibleResourcesToMemory
+        // whenever the scout SEES an item - that is the right place to add
+        // memories, not here (where the item is about to be destroyed).
+        ScoutMemory memory = other.GetComponent<ScoutMemory>();
+        if (memory != null)
+        {
+            if (pickupType == PickupType.Food)  memory.ForgetFoodNear(transform.position);
+            else                                memory.ForgetWaterNear(transform.position);
+        }
+
         if (pickupType == PickupType.Food)
         {
             scout.hunger = Mathf.Clamp(scout.hunger + restoreAmount, 0f, 100f);
         }
-        else // PickupType.Water
+        else
         {
             scout.water  = Mathf.Clamp(scout.water  + restoreAmount, 0f, 100f);
         }
 
-        // Remove the item from the scene.
         Destroy(gameObject);
     }
 }

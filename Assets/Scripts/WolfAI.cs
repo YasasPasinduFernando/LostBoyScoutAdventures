@@ -1,282 +1,279 @@
 using UnityEngine;
+using LostBoyScout.AI;
 
 /// <summary>
-/// WolfAI - A simple 2D top-down wolf enemy for "Lost Boy Scout Adventure".
+/// WolfAI - Thin facade over <see cref="WolfBrain"/>.
 ///
-/// Behaviour:
-///   - Patrol: wanders between random points around a home position.
-///   - Chase:  if the scout (tagged "Player") enters detectionRange,
-///             the wolf chases it using MoveTowards.
-///   - Return: if the scout leaves chaseRange, the wolf goes back to patrolling.
+/// This MonoBehaviour intentionally keeps every Inspector-exposed field
+/// that the old FSM exposed. Internally, all decisions are made by a
+/// Behaviour Tree in <see cref="WolfBrain"/>. That separation means:
+///   * Inspector tuning carries over 1:1 (no prefab re-linking needed).
+///   * The tree, steering, and stuck detection live in testable, plain
+///     C# classes that don't depend on MonoBehaviour.
+///   * Existing callers (WolfVisualController, gizmos) keep reading the
+///     same public fields/properties they always have.
 ///
-/// Attach this script to the Wolf GameObject (see setup notes at bottom of file).
+/// Tree (see WolfBrain):
+///
+///   Selector
+///     Sequence Catch        : distance &lt;= catchRange  -&gt; lose game (one-shot)
+///     Sequence Chase        : CanSeeScout              -&gt; remember + move to scout
+///     Sequence Investigate  : HasLastSeen + timer&gt;0    -&gt; move to last-seen
+///     Action   Roam         : map-wide patrol with last-seen bias
+///
+/// The catchRange distance check runs every frame as the top-priority
+/// branch so visual overlaps always trigger the lose state regardless
+/// of the sprite vs. collider mismatch that used to break things.
 /// </summary>
 [RequireComponent(typeof(Rigidbody2D))]
 public class WolfAI : MonoBehaviour
 {
     // ---------------------------------------------------------------
-    // STATE MACHINE
+    // INSPECTOR - kept identical to the old FSM for tuning continuity
     // ---------------------------------------------------------------
 
-    public enum State { Patrol, Chase }
+    public enum State { Patrol, Chase, Investigate }
 
     [Header("Current State (read-only in play mode)")]
     public State currentState = State.Patrol;
 
-    // ---------------------------------------------------------------
-    // INSPECTOR SETTINGS
-    // ---------------------------------------------------------------
-
     [Header("Ranges")]
-    [Tooltip("Radius around the wolf's home point where patrol targets are chosen.")]
-    public float patrolRange    = 4f;
+    [SerializeField] private float patrolRange    = 4f;
+    [SerializeField] private float detectionRange = 5f;
+    [SerializeField] private float chaseRange     = 8f;
 
-    [Tooltip("If the scout gets this close, the wolf starts chasing.")]
-    public float detectionRange = 5f;
+    [Header("Vision Cone")]
+    [SerializeField, Range(30f, 360f)] private float visionAngle = 160f;
 
-    [Tooltip("If the scout gets farther than this while being chased, the wolf gives up.")]
-    public float chaseRange     = 8f;
+    [Header("Night Vision")]
+    [SerializeField, Range(1f, 2f), Tooltip("Detection range multiplier at night.")]
+    private float nightDetectionMultiplier = 1.25f;
+
+    [Header("Hearing")]
+    [SerializeField, Tooltip("Short omni-directional detection radius. Covers scout-behind-wolf cases where the vision cone doesn't reach. Keep this a few units so the wolf always reacts at point-blank range.")]
+    private float hearingRange = 3f;
+
+    [Header("Investigate")]
+    [SerializeField, Tooltip("Seconds to linger at last known scout position after losing sight.")]
+    private float investigateDuration = 4f;
+
+    [Header("Chase Give-Up")]
+    [SerializeField, Tooltip("Max continuous chase time before the wolf gives up. " +
+                              "Prevents the scout/wolf bouncing off the map edge forever.")]
+    private float chasePatience = 6f;
+
+    [SerializeField, Tooltip("After giving up, seconds the wolf ignores the scout so both sides can disengage.")]
+    private float chaseGiveUpCooldown = 4f;
 
     [Header("Movement")]
-    [Tooltip("Movement speed in units per second.")]
-    public float moveSpeed = 2.5f;
+    [SerializeField] private float moveSpeed = 2.5f;
+    [SerializeField, Range(0f, 0.5f), Tooltip("Random speed variation factor per roam target (0 = none).")]
+    private float speedJitter = 0.2f;
 
     [Header("Patrol Timing")]
-    [Tooltip("How close the wolf must be to a patrol point to pick a new one.")]
-    public float arriveDistance = 0.2f;
-
-    [Tooltip("Seconds to wait at a patrol point before moving to the next.")]
-    public float patrolWaitTime = 1.5f;
+    [SerializeField] private float arriveDistance = 0.2f;
+    [SerializeField] private float patrolWaitTime = 1.5f;
 
     [Header("Catch Settings")]
-    [Tooltip("If the scout gets within this distance, the wolf catches them and the game is lost.")]
-    public float catchDistance = 0.5f;
+    [Tooltip("If the scout gets within this world-space distance, the wolf catches them. " +
+             "Tune in the Scene view using the red gizmo until it visually matches where the " +
+             "wolf's jaws reach the scout sprite.")]
+    [SerializeField] private float catchRange = 1.0f;
+
+    [Header("Hunting Bias")]
+    [SerializeField, Range(0f, 1f), Tooltip("Chance a new roam waypoint is biased toward the scout's last-seen position.")]
+    private float lastSeenBiasChance = 0.3f;
+    [SerializeField, Tooltip("Radius around last-seen pos that biased waypoints are drawn from.")]
+    private float lastSeenBiasRadius = 5f;
+
+    [Header("Stuck Recovery")]
+    [SerializeField, Tooltip("Seconds of negligible movement that triggers a fresh roam waypoint + nudge.")]
+    private float stuckRepickSeconds = 1.5f;
 
     [Header("Game Manager (optional)")]
-    [Tooltip("Leave empty to auto-find a GameManager in the scene.")]
-    public GameManager gameManager;
-
-    // ---------------------------------------------------------------
-    // WORLD BOUNDS (keeps the wolf inside the visible map)
-    // ---------------------------------------------------------------
+    [SerializeField] private GameManager gameManager;
 
     [Header("World Bounds")]
-    [Tooltip("Left edge of the playable area (world X).")]
-    public float minX = -10f;
-    [Tooltip("Right edge of the playable area (world X).")]
-    public float maxX =  10f;
-    [Tooltip("Bottom edge of the playable area (world Y).")]
-    public float minY = -5f;
-    [Tooltip("Top edge of the playable area (world Y).")]
-    public float maxY =  5f;
+    [SerializeField, Tooltip("If true, min/max world bounds are auto-read from a map SpriteRenderer at runtime so Wolf/Scout/Camera share the same playable rectangle.")]
+    private bool autoBoundsFromMap = true;
+    [SerializeField, Tooltip("Optional explicit map SpriteRenderer. If empty, the largest SpriteRenderer in scene is used.")]
+    private SpriteRenderer mapRenderer;
+    [SerializeField] private float minX = -10f;
+    [SerializeField] private float maxX =  10f;
+    [SerializeField] private float minY = -5f;
+    [SerializeField] private float maxY =  5f;
 
     // ---------------------------------------------------------------
     // INTERNAL
     // ---------------------------------------------------------------
 
-    private Vector2   homePosition;     // the point patrol wanders around
-    private Vector2   patrolTarget;     // current patrol destination
-    private float     waitTimer;        // countdown while pausing between patrols
-    private Transform player;           // cached reference to the scout
+    private WolfBrain      brain;
+    private WolfBrainState brainState;
+    private bool           caughtScout;
+
+    // Kept for gizmo compatibility - populated from brainState each frame.
+    private Vector2 homePosition;
+
+    public string ActivePath => brainState != null ? brainState.ActivePath : "";
 
     // ---------------------------------------------------------------
-    // UNITY LIFECYCLE
+    // LIFECYCLE
     // ---------------------------------------------------------------
 
     private void Start()
     {
-        // Make the wolf kinematic so its Rigidbody2D never pushes the scout
-        // (or gets pushed by the scout) when they collide. All movement is
-        // code-driven via transform.position in MoveToward().
         Rigidbody2D rb = GetComponent<Rigidbody2D>();
-        if (rb != null)
-        {
-            rb.bodyType = RigidbodyType2D.Kinematic;
-        }
+        if (rb != null) rb.bodyType = RigidbodyType2D.Kinematic;
 
-        if (gameManager == null)
-        {
-            gameManager = FindObjectOfType<GameManager>();
-        }
+        if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
+        TryAutoAssignBoundsFromMap();
 
         homePosition = transform.position;
-        PickNewPatrolTarget();
 
-        // Cache the scout (tagged "Player"). If not found yet, we will try again in Update.
+        WolfConfig cfg = new WolfConfig
+        {
+            detectionRange     = detectionRange,
+            chaseRange         = chaseRange,
+            visionAngle        = visionAngle,
+            nightDetectionMult = nightDetectionMultiplier,
+            hearingRange       = hearingRange,
+            investigateDuration = investigateDuration,
+            chasePatience       = chasePatience,
+            chaseGiveUpCooldown = chaseGiveUpCooldown,
+            moveSpeed          = moveSpeed,
+            speedJitter        = speedJitter,
+            arriveDistance     = arriveDistance,
+            catchRange         = catchRange,
+            roamWaitTime       = patrolWaitTime,
+            lastSeenBiasChance = lastSeenBiasChance,
+            lastSeenBiasRadius = lastSeenBiasRadius,
+            stuckRepickSeconds = stuckRepickSeconds,
+            minX = minX, maxX = maxX, minY = minY, maxY = maxY
+        };
+
+        brainState = new WolfBrainState();
+        brain      = new WolfBrain(transform, cfg, brainState, CatchScout);
+        brain.SetGameManager(gameManager);
+
         GameObject scout = GameObject.FindGameObjectWithTag("Player");
-        if (scout != null) player = scout.transform;
+        if (scout != null) brain.SetPlayer(scout.transform);
+    }
+
+    private void TryAutoAssignBoundsFromMap()
+    {
+        if (!autoBoundsFromMap) return;
+
+        SpriteRenderer chosen = mapRenderer;
+        if (chosen == null)
+        {
+            SpriteRenderer[] all = FindObjectsByType<SpriteRenderer>(FindObjectsSortMode.None);
+            float bestArea = -1f;
+            for (int i = 0; i < all.Length; i++)
+            {
+                SpriteRenderer sr = all[i];
+                if (sr == null || sr.sprite == null) continue;
+                if (sr.GetComponentInParent<Canvas>() != null) continue;
+                if (!LooksLikeWorldMap(sr)) continue;
+
+                Bounds b = sr.bounds;
+                float area = b.size.x * b.size.y;
+                if (area > bestArea)
+                {
+                    bestArea = area;
+                    chosen = sr;
+                }
+            }
+        }
+
+        if (chosen == null) return;
+
+        Bounds mapBounds = chosen.bounds;
+        minX = mapBounds.min.x;
+        maxX = mapBounds.max.x;
+        minY = mapBounds.min.y;
+        maxY = mapBounds.max.y;
+    }
+
+    private static bool LooksLikeWorldMap(SpriteRenderer sr)
+    {
+        if (sr.CompareTag("MapBounds")) return true;
+
+        string n = sr.gameObject.name.ToLowerInvariant();
+        bool nameLooksLikeMap =
+            n.Contains("map") ||
+            n.Contains("jungle") ||
+            n.Contains("background") ||
+            n.Contains("terrain") ||
+            n.Contains("ground") ||
+            n.Contains("floor");
+        if (!nameLooksLikeMap) return false;
+
+        Bounds b = sr.bounds;
+        return b.size.x >= 10f && b.size.y >= 10f;
     }
 
     private void Update()
     {
-        // If the game is over (won or lost), the wolf freezes - no more movement or AI.
-        if (gameManager != null && (gameManager.win || gameManager.lose))
-        {
-            return;
-        }
+        if (gameManager != null && (gameManager.win || gameManager.lose)) return;
+        if (caughtScout) return;
 
-        // Lazy-find the player in case it spawned after the wolf.
-        if (player == null)
+        // Re-resolve the player reference if the scout was spawned late
+        // or destroyed and respawned (e.g. on a scene reload).
+        if (brain != null)
         {
             GameObject scout = GameObject.FindGameObjectWithTag("Player");
-            if (scout != null) player = scout.transform;
+            if (scout != null) brain.SetPlayer(scout.transform);
         }
 
-        // If the wolf is close enough to touch the scout, catch them!
-        if (player != null)
+        brain?.Tick(Time.deltaTime);
+
+        // Reflect the brain's current mode onto the legacy enum so existing
+        // gizmos and any external code that reads wolf.currentState keeps
+        // working unchanged.
+        if (brainState != null)
         {
-            float distToPlayer = Vector2.Distance(transform.position, player.position);
-            if (distToPlayer <= catchDistance)
+            switch (brainState.ModeLabel)
             {
-                CatchScout();
-                return; // stop running the rest of the AI this frame
+                case "Chase":       currentState = State.Chase;       break;
+                case "Investigate": currentState = State.Investigate; break;
+                default:            currentState = State.Patrol;      break;
             }
         }
-
-        DecideState();
-        ExecuteState();
     }
 
+    // ---------------------------------------------------------------
+    // CATCH HANDLING
+    // ---------------------------------------------------------------
+
     /// <summary>
-    /// Called when the wolf is touching the scout. Triggers the lose state
-    /// through the GameManager, which also updates the result UI text.
+    /// Central catch handler. Guaranteed one-shot. Called from the BT
+    /// (distance check) and from the physics callbacks below, all of
+    /// which funnel here so the lose UI fires exactly once.
     /// </summary>
     private void CatchScout()
     {
-        if (gameManager != null)
-        {
-            gameManager.LoseGame("The wolf caught the scout!");
-        }
-        else
-        {
-            Debug.LogWarning("WolfAI: no GameManager found - cannot trigger lose.");
-        }
+        if (caughtScout) return;
+        caughtScout = true;
+
+        if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
+        if (gameManager != null) gameManager.LoseGame("Killed by Wolf");
+        else Debug.LogWarning("WolfAI.CatchScout: no GameManager found, cannot trigger lose UI.");
     }
 
-    // Backup collision handler in case you turn on "Use Full Kinematic Contacts"
-    // on the Rigidbody2D or switch one of the bodies back to Dynamic.
     private void OnCollisionEnter2D(Collision2D collision)
     {
         if (collision.collider != null && collision.collider.CompareTag("Player"))
-        {
             CatchScout();
-        }
+    }
+
+    private void OnTriggerEnter2D(Collider2D other)
+    {
+        if (other != null && other.CompareTag("Player"))
+            CatchScout();
     }
 
     // ---------------------------------------------------------------
-    // STATE SELECTION
-    // ---------------------------------------------------------------
-
-    private void DecideState()
-    {
-        if (player == null)
-        {
-            currentState = State.Patrol;
-            return;
-        }
-
-        float distToPlayer = Vector2.Distance(transform.position, player.position);
-
-        if (currentState == State.Patrol)
-        {
-            // Patrol -> Chase when scout enters detection range.
-            if (distToPlayer <= detectionRange)
-            {
-                currentState = State.Chase;
-            }
-        }
-        else // currentState == State.Chase
-        {
-            // Chase -> Patrol when scout escapes beyond chase range.
-            if (distToPlayer > chaseRange)
-            {
-                currentState = State.Patrol;
-                PickNewPatrolTarget();
-            }
-        }
-    }
-
-    // ---------------------------------------------------------------
-    // STATE EXECUTION
-    // ---------------------------------------------------------------
-
-    private void ExecuteState()
-    {
-        switch (currentState)
-        {
-            case State.Patrol:
-                DoPatrol();
-                break;
-
-            case State.Chase:
-                DoChase();
-                break;
-        }
-    }
-
-    private void DoPatrol()
-    {
-        // If we've arrived, wait a bit then pick a new target.
-        if (Vector2.Distance(transform.position, patrolTarget) < arriveDistance)
-        {
-            waitTimer -= Time.deltaTime;
-            if (waitTimer <= 0f)
-            {
-                PickNewPatrolTarget();
-            }
-            return;
-        }
-
-        MoveToward(patrolTarget);
-    }
-
-    private void DoChase()
-    {
-        if (player == null) return;
-        MoveToward(player.position);
-    }
-
-    // ---------------------------------------------------------------
-    // HELPERS
-    // ---------------------------------------------------------------
-
-    private void MoveToward(Vector2 target)
-    {
-        // Clamp the destination so we never aim outside the map.
-        target = ClampToWorld(target);
-
-        Vector2 newPos = Vector2.MoveTowards(
-            transform.position,
-            target,
-            moveSpeed * Time.deltaTime);
-
-        // Final safety clamp - the wolf can never end up outside the map.
-        transform.position = ClampToWorld(newPos);
-    }
-
-    private void PickNewPatrolTarget()
-    {
-        Vector2 randomOffset = Random.insideUnitCircle * patrolRange;
-        patrolTarget = homePosition + randomOffset;
-
-        // Keep patrol targets inside the map.
-        patrolTarget = ClampToWorld(patrolTarget);
-
-        waitTimer = patrolWaitTime;
-    }
-
-    /// <summary>
-    /// Clamps a position so that it stays within [minX..maxX] and [minY..maxY].
-    /// </summary>
-    private Vector2 ClampToWorld(Vector2 pos)
-    {
-        pos.x = Mathf.Clamp(pos.x, minX, maxX);
-        pos.y = Mathf.Clamp(pos.y, minY, maxY);
-        return pos;
-    }
-
-    // ---------------------------------------------------------------
-    // DEBUG GIZMOS (visible in Scene view when wolf is selected)
+    // GIZMOS
     // ---------------------------------------------------------------
 
     private void OnDrawGizmosSelected()
@@ -286,17 +283,45 @@ public class WolfAI : MonoBehaviour
         Gizmos.color = Color.yellow;
         Gizmos.DrawWireSphere(center, patrolRange);
 
+        float detR = detectionRange;
+        if (Application.isPlaying && gameManager != null && gameManager.isNight)
+            detR *= nightDetectionMultiplier;
+
         Gizmos.color = Color.cyan;
-        Gizmos.DrawWireSphere(transform.position, detectionRange);
+        Gizmos.DrawWireSphere(transform.position, detR);
 
         Gizmos.color = Color.red;
         Gizmos.DrawWireSphere(transform.position, chaseRange);
 
-        // Catch distance (magenta) - very close circle.
-        Gizmos.color = Color.magenta;
-        Gizmos.DrawWireSphere(transform.position, catchDistance);
+        Gizmos.color = new Color(1f, 0f, 0f, 0.35f);
+        Gizmos.DrawSphere(transform.position, catchRange);
+        Gizmos.color = Color.red;
+        Gizmos.DrawWireSphere(transform.position, catchRange);
 
-        // World bounds rectangle (white).
+        Gizmos.color = new Color(1f, 1f, 0.2f, 0.5f);
+        Gizmos.DrawWireSphere(transform.position, hearingRange);
+
+        // Vision cone
+        Vector2 f = Vector2.right;
+        if (Application.isPlaying && brainState != null && brainState.Facing.sqrMagnitude > 0.0001f)
+            f = brainState.Facing;
+
+        float half = visionAngle * 0.5f;
+        Gizmos.color = new Color(1f, 0.5f, 0f, 0.4f);
+        Vector3 origin = transform.position;
+        int segs = 24;
+        Vector3 prev = origin + (Vector3)RotateVec(f, -half) * detR;
+        Gizmos.DrawLine(origin, prev);
+        for (int i = 1; i <= segs; i++)
+        {
+            float t = -half + (visionAngle * (i / (float)segs));
+            Vector3 p = origin + (Vector3)RotateVec(f, t) * detR;
+            Gizmos.DrawLine(prev, p);
+            prev = p;
+        }
+        Gizmos.DrawLine(origin, prev);
+
+        // World bounds
         Gizmos.color = Color.white;
         Vector3 topLeft     = new Vector3(minX, maxY, 0f);
         Vector3 topRight    = new Vector3(maxX, maxY, 0f);
@@ -306,5 +331,12 @@ public class WolfAI : MonoBehaviour
         Gizmos.DrawLine(topRight,    bottomRight);
         Gizmos.DrawLine(bottomRight, bottomLeft);
         Gizmos.DrawLine(bottomLeft,  topLeft);
+    }
+
+    private static Vector2 RotateVec(Vector2 v, float degrees)
+    {
+        float rad = degrees * Mathf.Deg2Rad;
+        float c = Mathf.Cos(rad); float s = Mathf.Sin(rad);
+        return new Vector2(v.x * c - v.y * s, v.x * s + v.y * c);
     }
 }

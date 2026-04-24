@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using TMPro;
 
@@ -111,29 +112,77 @@ public class GameManager : MonoBehaviour
     [Tooltip("Slider that shows the scout's energy (0 - 100).")]
     public Slider energySlider;
 
+    [Header("Game Over Screen (optional)")]
+    [Tooltip("Root panel to show when the game ends. Enable this to reveal the result + restart button.")]
+    public GameObject gameOverPanel;
+
+    [Tooltip("Restart button inside the game-over panel. Click hooks RestartGame().")]
+    public Button restartButton;
+
+    [Header("Helicopter Indicator (optional)")]
+    [Tooltip("Optional world/UI marker shown once helicopter rescue becomes possible. This makes rescue state obvious during demos.")]
+    [SerializeField] private GameObject helicopterIndicator;
+
+    [Header("Win / Lose Colors")]
+    [Tooltip("Soft green used for the WIN message.")]
+    [SerializeField] private Color winColor  = new Color(0.3f, 1f, 0.3f);
+    [Tooltip("Soft red used for the LOSE message.")]
+    [SerializeField] private Color loseColor = new Color(1f, 0.3f, 0.3f);
+
+    // ---------------------------------------------------------------
+    // UNPREDICTABILITY SEEDING
+    // ---------------------------------------------------------------
+
+    [Header("Unpredictability")]
+    [SerializeField, Tooltip("If true, day/night/rain timings are randomised each scene load for variety.")]
+    private bool randomiseTimings = true;
+
+    [SerializeField, Range(0f, 0.8f), Tooltip("Max +/- % applied to day, night, rain, and rescue timings.")]
+    private float timingJitter = 0.3f;
+
     // ---------------------------------------------------------------
     // UNITY LIFECYCLE
     // ---------------------------------------------------------------
 
     private void Start()
     {
-        cycleTimer     = dayDuration; // start with a full day
-        isNight        = false;
-
-        rainCheckTimer = rainCheckInterval;
-
-        if (resultText != null) resultText.text = "";
-
-        // Auto-find the scout if it wasn't assigned in the Inspector.
-        if (scout == null)
+        // Apply unpredictability to the schedule so no two runs feel identical.
+        if (randomiseTimings)
         {
-            scout = FindObjectOfType<ScoutAI>();
+            dayDuration        = Jitter(dayDuration);
+            nightDuration      = Jitter(nightDuration);
+            rainCheckInterval  = Jitter(rainCheckInterval);
+            rainDuration       = Jitter(rainDuration);
+            rescueUnlockTime   = Jitter(rescueUnlockTime);
         }
 
-        // Make sure every slider uses a 0 - 100 range so values map 1:1 with stats.
+        cycleTimer     = dayDuration;
+        isNight        = false;
+        rainCheckTimer = rainCheckInterval;
+
+        if (resultText != null)
+        {
+            resultText.text  = "";
+            resultText.color = Color.white;
+        }
+        if (gameOverPanel != null) gameOverPanel.SetActive(false);
+        if (helicopterIndicator != null) helicopterIndicator.SetActive(false);
+        if (restartButton != null)
+        {
+            restartButton.onClick.RemoveAllListeners();
+            restartButton.onClick.AddListener(RestartGame);
+        }
+
+        if (scout == null) scout = FindFirstObjectByType<ScoutAI>();
+
         SetupSlider(hungerSlider);
         SetupSlider(waterSlider);
         SetupSlider(energySlider);
+    }
+
+    private float Jitter(float value)
+    {
+        return value * (1f + Random.Range(-timingJitter, timingJitter));
     }
 
     private void SetupSlider(Slider s)
@@ -234,7 +283,7 @@ public class GameManager : MonoBehaviour
 
             if (Random.value < rescueChance)
             {
-                WinGame("A helicopter rescued the scout!");
+                WinGame("Rescued by Helicopter!");
             }
         }
     }
@@ -243,24 +292,91 @@ public class GameManager : MonoBehaviour
     // PUBLIC WIN / LOSE API
     // ---------------------------------------------------------------
 
+    /// <summary>
+    /// Marks the game as won and routes to the UI via ShowWin().
+    /// Kept for backwards-compatibility so existing callers (ScoutAI, rescue,
+    /// TriggerWin) don't need to change.
+    /// </summary>
     public void WinGame(string reason)
     {
-        if (win || lose) return; // already ended
-
+        if (win || lose) return;
         win = true;
         Debug.Log("WIN: " + reason);
-
-        if (resultText != null) resultText.text = "YOU WIN!\n" + reason;
+        ShowWin(reason);
     }
 
+    /// <summary>
+    /// Marks the game as lost and routes to the UI via ShowLose(reason).
+    /// </summary>
     public void LoseGame(string reason)
     {
-        if (win || lose) return; // already ended
-
+        if (win || lose) return;
         lose = true;
         Debug.Log("LOSE: " + reason);
+        ShowLose(reason);
+    }
 
-        if (resultText != null) resultText.text = "GAME OVER\n" + reason;
+    // ---------------------------------------------------------------
+    // WIN / LOSE UI METHODS
+    // ---------------------------------------------------------------
+    //
+    // These are the clean, single-responsibility UI entry points asked
+    // for by the coursework spec. They only touch the UI - they do not
+    // change game state. WinGame()/LoseGame() handle the state and then
+    // delegate the display here.
+
+    /// <summary>
+    /// Displays the WIN screen. Optional reason is appended on a new line.
+    /// Examples:
+    ///   ShowWin();                        -> "YOU WIN!"
+    ///   ShowWin("Reached the exit");      -> "YOU WIN!\nReached the exit"
+    /// </summary>
+    public void ShowWin(string reason = "")
+    {
+        if (resultText != null)
+        {
+            resultText.text  = string.IsNullOrEmpty(reason)
+                ? "YOU WIN!"
+                : "YOU WIN!\n" + reason;
+            resultText.color = winColor;
+        }
+        ShowGameOverPanel();
+    }
+
+    /// <summary>
+    /// Displays the LOSE screen with the reason appended after a dash.
+    /// Example: ShowLose("Killed by Wolf") -> "GAME OVER - Killed by Wolf"
+    /// </summary>
+    public void ShowLose(string reason)
+    {
+        if (resultText != null)
+        {
+            resultText.text  = string.IsNullOrEmpty(reason)
+                ? "GAME OVER!"
+                : "GAME OVER - " + reason;
+            resultText.color = loseColor;
+        }
+        ShowGameOverPanel();
+    }
+
+    private void ShowGameOverPanel()
+    {
+        if (gameOverPanel != null) gameOverPanel.SetActive(true);
+        if (restartButton != null) restartButton.gameObject.SetActive(true);
+    }
+
+    /// <summary>
+    /// Public restart entry point - hook this up to a UI Button. Reloads
+    /// the current scene, which resets every component to Inspector
+    /// defaults. Start() then re-applies fresh timing jitter.
+    /// </summary>
+    public void RestartGame()
+    {
+        Debug.Log("Restart button clicked");
+        Time.timeScale = 1f;
+        UnityEngine.SceneManagement.SceneManager.LoadScene(
+            UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex
+        );
     }
 
     // ---------------------------------------------------------------
@@ -290,11 +406,20 @@ public class GameManager : MonoBehaviour
 
         if (stateText != null)
         {
-            string s = isNight ? "Night" : "Day";
-            if (isRaining) s += " | Raining";
-            if (survivalTimer >= rescueUnlockTime && !win && !lose)
+            // Keep day/night in dayNightText only, so UI doesn't show
+            // duplicated strings like "Night Night".
+            string s = isRaining ? "Raining" : "Clear";
+            if (!win && !lose)
             {
-                s += " | Rescue possible";
+                float timeToRescue = Mathf.Max(0f, rescueUnlockTime - survivalTimer);
+                if (timeToRescue <= 0f)
+                {
+                    s += " | Rescue possible";
+                }
+                else
+                {
+                    s += " | Rescue in " + Mathf.CeilToInt(timeToRescue) + "s";
+                }
             }
             stateText.text = s;
         }
@@ -305,6 +430,12 @@ public class GameManager : MonoBehaviour
             if (hungerSlider != null) hungerSlider.value = scout.hunger;
             if (waterSlider  != null) waterSlider.value  = scout.water;
             if (energySlider != null) energySlider.value = scout.energy;
+        }
+
+        if (helicopterIndicator != null)
+        {
+            bool rescueReady = survivalTimer >= rescueUnlockTime && !win && !lose;
+            helicopterIndicator.SetActive(rescueReady);
         }
     }
 }
