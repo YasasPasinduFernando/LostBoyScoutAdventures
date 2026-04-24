@@ -273,10 +273,16 @@ namespace LostBoyScout.AI
             // memory. Without this, a night+rain playthrough can see
             // the scout brush past food within 3u and never remember it.
             foreach (var t in perception.GetAllDetectableFoodSources())
-                memory.RememberFood(t.position);
+            {
+                if (t != null && IsTargetSafe(t.position))
+                    memory.RememberFood(t.position);
+            }
 
             foreach (var t in perception.GetAllDetectableWaterSources())
-                memory.RememberWater(t.position);
+            {
+                if (t != null && IsTargetSafe(t.position))
+                    memory.RememberWater(t.position);
+            }
 
             foreach (var t in perception.GetAllDetectableResourcesWithTag("Shelter"))
                 memory.RememberShelter(t.position);
@@ -531,9 +537,7 @@ namespace LostBoyScout.AI
                 // allow taking the exit within normal detect range.
                 if (hungerCrisis)
                 {
-                    bool noVisibleFood = perception == null || perception.FindNearestDetectableResourceWithTag("Food") == null;
-                    bool noMemoryFood  = memory == null || memory.knownFood.Count == 0;
-                    if (noVisibleFood && noMemoryFood)
+                    if (!HasReachableResourceRoute("Food"))
                     {
                         state.ExitDecision = "LIFELINE: hunger crisis + no food routes";
                         return true;
@@ -542,9 +546,7 @@ namespace LostBoyScout.AI
 
                 if (waterCrisis)
                 {
-                    bool noVisibleWater = perception == null || perception.FindNearestDetectableResourceWithTag("Water") == null;
-                    bool noMemoryWater  = memory == null || memory.knownWater.Count == 0;
-                    if (noVisibleWater && noMemoryWater)
+                    if (!HasReachableResourceRoute("Water"))
                     {
                         state.ExitDecision = "LIFELINE: water crisis + no water routes";
                         return true;
@@ -578,6 +580,56 @@ namespace LostBoyScout.AI
         private bool CondWaterCrisis()  { return owner != null && owner.water  < cfg.waterLowThreshold;  }
         private bool CondHungerSeek()   { return owner != null && owner.hunger < cfg.hungerSeekThreshold; }
         private bool CondWaterSeek()    { return owner != null && owner.water  < cfg.waterSeekThreshold;  }
+
+        private bool HasReachableResourceRoute(string tag)
+        {
+            if (TryFindSafestVisibleResource(tag, out _, out _))
+                return true;
+
+            if (HasSafeMemoryResource(tag))
+                return true;
+
+            return HasSafeGlobalResource(tag);
+        }
+
+        private bool HasSafeMemoryResource(string tag)
+        {
+            if (memory == null) return false;
+
+            System.Collections.Generic.List<ScoutMemory.MemoryPoint> list =
+                tag == "Food" ? memory.knownFood : memory.knownWater;
+            if (list == null) return false;
+
+            for (int i = list.Count - 1; i >= 0; i--)
+            {
+                Vector2 pos = list[i].position;
+                if (IsTargetSafe(pos))
+                    return true;
+
+                if (tag == "Food") memory.ForgetFoodNear(pos);
+                else               memory.ForgetWaterNear(pos);
+            }
+
+            return false;
+        }
+
+        private bool HasSafeGlobalResource(string tag)
+        {
+            var candidates = GetGlobalResourceCandidates(tag);
+            if (candidates == null || candidates.Count == 0) return false;
+
+            float maxProbe = Mathf.Max(cfg.resourceEmergencyProbeRange, WorldBoundsDiagonal());
+            Vector2 myPos = selfTr.position;
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                Transform t = candidates[i];
+                if (t == null) continue;
+                if (Vector2.Distance(myPos, t.position) > maxProbe) continue;
+                if (IsTargetSafe(t.position)) return true;
+            }
+
+            return false;
+        }
         private bool CondNightOrRain()  { return gameManager != null && (gameManager.isNight || gameManager.isRaining); }
 
         private void GetExitTarget(out Vector2 pos, out float dist, out Transform visibleTr, out bool fromMemory)
