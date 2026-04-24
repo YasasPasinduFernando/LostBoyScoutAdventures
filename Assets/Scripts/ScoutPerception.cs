@@ -189,9 +189,23 @@ public class ScoutPerception : MonoBehaviour
         return FindNearestMatching(tag, (p) => CanDetectResource(p));
     }
 
+    public Transform FindNearestDetectableFood()
+    {
+        Transform tagged = FindNearestDetectableResourceWithTag("Food");
+        Transform pickup = FindNearestDetectablePickup(ItemPickup.PickupType.Food);
+        return ChooseNearestTransform(transform.position, tagged, pickup);
+    }
+
+    public Transform FindNearestDetectableWater()
+    {
+        Transform tagged = FindNearestDetectableResourceWithTag("Water");
+        Transform pickup = FindNearestDetectablePickup(ItemPickup.PickupType.Water);
+        return ChooseNearestTransform(transform.position, tagged, pickup);
+    }
+
     private Transform FindNearestMatching(string tag, System.Func<Vector2, bool> filter)
     {
-        GameObject[] objects = GameObject.FindGameObjectsWithTag(tag);
+        GameObject[] objects = FindByTagSafe(tag);
         if (objects == null || objects.Length == 0) return null;
 
         Transform best = null;
@@ -216,7 +230,7 @@ public class ScoutPerception : MonoBehaviour
     public List<Transform> GetAllVisibleWithTag(string tag)
     {
         List<Transform> result = new List<Transform>();
-        GameObject[] objects = GameObject.FindGameObjectsWithTag(tag);
+        GameObject[] objects = FindByTagSafe(tag);
         if (objects == null) return result;
 
         for (int i = 0; i < objects.Length; i++)
@@ -236,7 +250,7 @@ public class ScoutPerception : MonoBehaviour
     public List<Transform> GetAllDetectableResourcesWithTag(string tag)
     {
         List<Transform> result = new List<Transform>();
-        GameObject[] objects = GameObject.FindGameObjectsWithTag(tag);
+        GameObject[] objects = FindByTagSafe(tag);
         if (objects == null) return result;
 
         for (int i = 0; i < objects.Length; i++)
@@ -245,6 +259,82 @@ public class ScoutPerception : MonoBehaviour
             if (CanDetectResource(p)) result.Add(objects[i].transform);
         }
         return result;
+    }
+
+    public List<Transform> GetAllDetectableFoodSources()
+    {
+        List<Transform> result = GetAllDetectableResourcesWithTag("Food");
+        MergeUnique(result, GetAllDetectablePickups(ItemPickup.PickupType.Food));
+        return result;
+    }
+
+    public List<Transform> GetAllDetectableWaterSources()
+    {
+        List<Transform> result = GetAllDetectableResourcesWithTag("Water");
+        MergeUnique(result, GetAllDetectablePickups(ItemPickup.PickupType.Water));
+        return result;
+    }
+
+    private Transform FindNearestDetectablePickup(ItemPickup.PickupType type)
+    {
+        ItemPickup[] pickups = FindObjectsByType<ItemPickup>(FindObjectsSortMode.None);
+        Transform best = null;
+        float bestD = float.MaxValue;
+        Vector2 myPos = transform.position;
+
+        for (int i = 0; i < pickups.Length; i++)
+        {
+            ItemPickup p = pickups[i];
+            if (p == null || p.pickupType != type) continue;
+            Transform t = p.transform;
+            if (!CanDetectResource(t.position)) continue;
+            float d = Vector2.Distance(myPos, t.position);
+            if (d < bestD) { bestD = d; best = t; }
+        }
+
+        return best;
+    }
+
+    private List<Transform> GetAllDetectablePickups(ItemPickup.PickupType type)
+    {
+        List<Transform> result = new List<Transform>();
+        ItemPickup[] pickups = FindObjectsByType<ItemPickup>(FindObjectsSortMode.None);
+        for (int i = 0; i < pickups.Length; i++)
+        {
+            ItemPickup p = pickups[i];
+            if (p == null || p.pickupType != type) continue;
+            if (CanDetectResource(p.transform.position)) result.Add(p.transform);
+        }
+        return result;
+    }
+
+    private static void MergeUnique(List<Transform> dst, List<Transform> src)
+    {
+        for (int i = 0; i < src.Count; i++)
+        {
+            if (!dst.Contains(src[i])) dst.Add(src[i]);
+        }
+    }
+
+    private static Transform ChooseNearestTransform(Vector2 origin, Transform a, Transform b)
+    {
+        if (a == null) return b;
+        if (b == null) return a;
+        float da = Vector2.Distance(origin, a.position);
+        float db = Vector2.Distance(origin, b.position);
+        return da <= db ? a : b;
+    }
+
+    private static GameObject[] FindByTagSafe(string tag)
+    {
+        try
+        {
+            return GameObject.FindGameObjectsWithTag(tag);
+        }
+        catch (UnityException)
+        {
+            return System.Array.Empty<GameObject>();
+        }
     }
 
     // ---------------------------------------------------------------

@@ -76,6 +76,10 @@ namespace LostBoyScout.AI
         public float exploreRadius      = 5f;
         public float exploreChangeTime  = 3f;
         public float crisisExploreChangeTime = 2f;
+        public int   searchSampleCount  = 16;
+        public float edgeAvoidanceMargin = 1.25f;
+        public float searchEdgePenaltyDistance = 2f;
+        public float resourceCommitSeconds = 1.4f;
 
         public float stuckRepickSeconds = 1.5f;
 
@@ -176,6 +180,11 @@ namespace LostBoyScout.AI
         // Memory-based active target position (if any).
         private Vector2? activeMemoryTarget;
         private Transform activeLiveTarget;
+        private string activeResourceTag;
+        private float activeResourceCommitUntil;
+
+        private Vector2 lastFailedSearchTarget;
+        private bool hasFailedSearchTarget;
 
         public ScoutBrainState State => state;
         public BehaviorTree    Tree  => tree;
@@ -205,6 +214,11 @@ namespace LostBoyScout.AI
         }
 
         public void SetGameManager(GameManager gm) { gameManager = gm; }
+
+        private void DebugDecision(string category, string msg, bool force = false)
+        {
+            if (owner != null) owner.DebugAIDecision(category, msg, force);
+        }
 
         // -----------------------------------------------------------------
         // PER-FRAME DRIVER
@@ -258,10 +272,10 @@ namespace LostBoyScout.AI
             // scout walks past in night/rain are still committed to
             // memory. Without this, a night+rain playthrough can see
             // the scout brush past food within 3u and never remember it.
-            foreach (var t in perception.GetAllDetectableResourcesWithTag("Food"))
+            foreach (var t in perception.GetAllDetectableFoodSources())
                 memory.RememberFood(t.position);
 
-            foreach (var t in perception.GetAllDetectableResourcesWithTag("Water"))
+            foreach (var t in perception.GetAllDetectableWaterSources())
                 memory.RememberWater(t.position);
 
             foreach (var t in perception.GetAllDetectableResourcesWithTag("Shelter"))
@@ -329,7 +343,7 @@ namespace LostBoyScout.AI
                     new ActionLeaf("MoveToVisibleFood", () => ActMoveToVisibleTag("Food", "SearchFood")),
                     new ActionLeaf("MoveToMemoryFood",  () => ActMoveToMemoryList(memory.knownFood, "SearchFood", isFood: true)),
                     new ActionLeaf("EmergencyProbeFood", () => ActMoveToEmergencyGlobalTag("Food", "SearchFood", fullMap: true)),
-                    new ActionLeaf("CrisisWander-F",    () => ActCrisisWander("Hungry - hunting for food"))));
+                    new ActionLeaf("CrisisWander-F",    () => ActCrisisWander("Hunger low - searching for food"))));
 
             // ---- Water crisis (water < waterLowThreshold, default 40) ----
             BTNode waterCrisisSeq = new Sequence(
@@ -340,7 +354,7 @@ namespace LostBoyScout.AI
                     new ActionLeaf("MoveToVisibleWater", () => ActMoveToVisibleTag("Water", "SearchWater")),
                     new ActionLeaf("MoveToMemoryWater",  () => ActMoveToMemoryList(memory.knownWater, "SearchWater", isFood: false)),
                     new ActionLeaf("EmergencyProbeWater", () => ActMoveToEmergencyGlobalTag("Water", "SearchWater", fullMap: true)),
-                    new ActionLeaf("CrisisWander-W",     () => ActCrisisWander("Thirsty - hunting for water"))));
+                    new ActionLeaf("CrisisWander-W",     () => ActCrisisWander("Water low - searching for water"))));
 
             // ---- Proactive HUNGER SEEK (hunger < hungerSeekThreshold, default 70) ----
             // Opportunistic: go to food if we can detect it or remember
@@ -355,7 +369,7 @@ namespace LostBoyScout.AI
                     new ActionLeaf("SeekVisibleFood", () => ActMoveToVisibleTag("Food", "SearchFood")),
                     new ActionLeaf("SeekMemoryFood",  () => ActMoveToMemoryList(memory.knownFood, "SearchFood", isFood: true)),
                     new ActionLeaf("SeekEmergencyFood", () => ActMoveToEmergencyGlobalTag("Food", "SearchFood", fullMap: false)),
-                    new ActionLeaf("SeekExplore-F",   () => ActCrisisWander("Peckish - exploring for food"))));
+                    new ActionLeaf("SeekExplore-F",   () => ActCrisisWander("Hunger low - searching for food"))));
 
             // ---- Proactive WATER SEEK (water < waterSeekThreshold, default 70) ----
             BTNode waterSeekSeq = new Sequence(
@@ -366,7 +380,7 @@ namespace LostBoyScout.AI
                     new ActionLeaf("SeekVisibleWater", () => ActMoveToVisibleTag("Water", "SearchWater")),
                     new ActionLeaf("SeekMemoryWater",  () => ActMoveToMemoryList(memory.knownWater, "SearchWater", isFood: false)),
                     new ActionLeaf("SeekEmergencyWater", () => ActMoveToEmergencyGlobalTag("Water", "SearchWater", fullMap: false)),
-                    new ActionLeaf("SeekExplore-W",    () => ActCrisisWander("Thirsty - exploring for water"))));
+                    new ActionLeaf("SeekExplore-W",    () => ActCrisisWander("Water low - searching for water"))));
 
             // ---- Shelter (only if not in a survival crisis) ----
             BTNode shelterSeq = new Sequence(
@@ -470,20 +484,8 @@ namespace LostBoyScout.AI
         }
 
         /// <summary>
-        /// Smart exit condition. Returns true when the scout SHOULD go
-        /// to the exit this frame. Also writes a human-readable
-        /// explanation into <c>state.ExitDecision</c> so the debug
-        /// panel can show the examiner exactly why the branch was or
-        /// was not taken.
-        ///
-        /// Rules (first match wins):
-        ///   1. No exit known / too far      -> not going
-        ///   2. Stats safe                    -> going (normal win run)
-        ///   3. In crisis AND exit is
-        ///      the closest known solution    -> going (LIFELINE)
-        ///   4. In crisis AND exit within
-        ///      exitLifelineRange             -> going (LIFELINE short-range)
-        ///   5. Otherwise                     -> not going, continue crisis branch
+        /// Exit is allowed only when survival is stable and danger is low.
+        /// This prevents "run to exit while starving/thirsty" behaviour.
         /// </summary>
         private bool CondShouldGoToExit()
         {
@@ -493,105 +495,76 @@ namespace LostBoyScout.AI
             state.ExitVisible  = visEx != null;
             state.ExitDistance = state.ExitKnown ? exitDist : 0f;
 
-            if (!state.ExitKnown || exitDist > cfg.exitDetectRange)
+            if (!state.ExitKnown)
             {
-                state.ExitDecision = state.ExitKnown
-                    ? "Exit too far (" + exitDist.ToString("F1") + "u)"
-                    : "No exit known";
+                state.ExitDecision = "No exit known";
                 return false;
             }
 
-            if (CondStatsSafe())
+            if (exitDist > cfg.exitDetectRange)
             {
-                state.ExitDecision = "Stats safe -> going to exit";
-                return true;
+                state.ExitDecision = "Exit too far (" + exitDist.ToString("F1") + "u)";
+                return false;
             }
 
             bool hungerCrisis = CondHungerCrisis();
             bool waterCrisis  = CondWaterCrisis();
-            if (!hungerCrisis && !waterCrisis)
+            if (IsWolfDangerActive())
             {
-                state.ExitDecision = "Stats below safe (" + cfg.statsSafeThreshold.ToString("F0") + ") -> postponing exit";
+                state.ExitDecision = "Exit ignored - wolf danger nearby";
                 return false;
             }
 
-            float nearestResource = NearestKnownResourceDist(hungerCrisis, waterCrisis);
-            if (exitDist <= nearestResource)
+            if (hungerCrisis || waterCrisis)
             {
-                state.ExitDecision = "LIFELINE: exit (" + exitDist.ToString("F1") +
-                                     "u) closer than food/water (" +
-                                     (float.IsPositiveInfinity(nearestResource) ? "none" : nearestResource.ToString("F1") + "u") +
-                                     ")";
-                return true;
-            }
-
-            if (exitDist <= cfg.exitLifelineRange)
-            {
-                state.ExitDecision = "LIFELINE: exit within " + cfg.exitLifelineRange.ToString("F1") +
-                                     "u, crisis overrides stats gate";
-                return true;
-            }
-
-            state.ExitDecision = "Crisis + exit " + exitDist.ToString("F1") +
-                                 "u, closer resource at " + nearestResource.ToString("F1") + "u";
-            return false;
-        }
-
-        /// <summary>
-        /// Returns the distance to the nearest food/water the scout
-        /// could realistically use (visible or remembered), restricted
-        /// to the resources that actually solve the current crisis.
-        /// Positive infinity if none are known.
-        /// </summary>
-        private float NearestKnownResourceDist(bool hungerCrisis, bool waterCrisis)
-        {
-            float best = float.PositiveInfinity;
-
-            if (hungerCrisis)
-            {
-                if (perception != null)
+                // Lifeline rule: in crisis, if the exit is close enough,
+                // take the guaranteed survival path instead of gambling
+                // on finding another pickup in time.
+                if (exitDist <= cfg.exitLifelineRange)
                 {
-                    Transform vf = perception.FindNearestDetectableResourceWithTag("Food");
-                    if (vf != null)
-                        best = Mathf.Min(best, Vector2.Distance(selfTr.position, vf.position));
+                    state.ExitDecision = "LIFELINE: crisis + close exit";
+                    return true;
                 }
-                if (memory != null &&
-                    memory.TryGetNearest(memory.knownFood, selfTr.position, out Vector2 mf))
-                    best = Mathf.Min(best, Vector2.Distance(selfTr.position, mf));
-                // True global nearest (tagged Food). Exit lifeline must not
-                // steal the scout when edible pickup exists closer on the map.
-                best = Mathf.Min(best, GlobalNearestTagDistance("Food"));
-            }
 
-            if (waterCrisis)
-            {
-                if (perception != null)
+                // Secondary lifeline: if there are no currently detectable
+                // and no remembered resources for the active crisis type,
+                // allow taking the exit within normal detect range.
+                if (hungerCrisis)
                 {
-                    Transform vw = perception.FindNearestDetectableResourceWithTag("Water");
-                    if (vw != null)
-                        best = Mathf.Min(best, Vector2.Distance(selfTr.position, vw.position));
+                    bool noVisibleFood = perception == null || perception.FindNearestDetectableResourceWithTag("Food") == null;
+                    bool noMemoryFood  = memory == null || memory.knownFood.Count == 0;
+                    if (noVisibleFood && noMemoryFood)
+                    {
+                        state.ExitDecision = "LIFELINE: hunger crisis + no food routes";
+                        return true;
+                    }
                 }
-                if (memory != null &&
-                    memory.TryGetNearest(memory.knownWater, selfTr.position, out Vector2 mw))
-                    best = Mathf.Min(best, Vector2.Distance(selfTr.position, mw));
-                best = Mathf.Min(best, GlobalNearestTagDistance("Water"));
+
+                if (waterCrisis)
+                {
+                    bool noVisibleWater = perception == null || perception.FindNearestDetectableResourceWithTag("Water") == null;
+                    bool noMemoryWater  = memory == null || memory.knownWater.Count == 0;
+                    if (noVisibleWater && noMemoryWater)
+                    {
+                        state.ExitDecision = "LIFELINE: water crisis + no water routes";
+                        return true;
+                    }
+                }
+
+                state.ExitDecision = hungerCrisis
+                    ? "Exit ignored - hunger crisis and resources still reachable"
+                    : "Exit ignored - water crisis and resources still reachable";
+                return false;
             }
 
-            return best;
-        }
-
-        private float GlobalNearestTagDistance(string tag)
-        {
-            GameObject[] objs = GameObject.FindGameObjectsWithTag(tag);
-            if (objs == null || objs.Length == 0) return float.PositiveInfinity;
-            Vector2 myPos = selfTr.position;
-            float best = float.MaxValue;
-            for (int i = 0; i < objs.Length; i++)
+            if (!CondStatsSafe())
             {
-                float d = Vector2.Distance(myPos, objs[i].transform.position);
-                if (d < best) best = d;
+                state.ExitDecision = "Exit ignored - stats not safe";
+                return false;
             }
-            return best;
+
+            state.ExitDecision = "Moving to exit - stats safe";
+            return true;
         }
 
         private float WorldBoundsDiagonal()
@@ -672,6 +645,125 @@ namespace LostBoyScout.AI
             state.ExitDistance = bestDist;
         }
 
+        private bool IsWolfDangerActive()
+        {
+            Transform wolf = NearestSensedWolf(out float dist);
+            if (wolf == null) return false;
+            lastWolfTr = wolf;
+            return dist <= cfg.dangerRange;
+        }
+
+        private bool IsTargetSafe(Vector2 target)
+        {
+            if (memory != null && memory.IsNearKnownDanger(target)) return false;
+            Transform wolf = NearestSensedWolf(out _);
+            if (wolf != null)
+            {
+                lastWolfTr = wolf;
+                float d = Vector2.Distance(wolf.position, target);
+                if (d <= cfg.dangerRange) return false;
+            }
+            return true;
+        }
+
+        private bool IsFoodUnsafeBecauseOfWolf(Vector2 foodPosition)
+        {
+            Transform wolf = NearestSensedWolf(out float _);
+            if (wolf == null) return false;
+            lastWolfTr = wolf;
+            return Vector2.Distance(wolf.position, foodPosition) <= cfg.dangerRange;
+        }
+
+        private bool TryFindSafestVisibleResource(string tag, out Transform best, out bool sawUnsafe)
+        {
+            best = null;
+            sawUnsafe = false;
+            if (perception == null) return false;
+
+            System.Collections.Generic.List<Transform> detected;
+            if (tag == "Food") detected = perception.GetAllDetectableFoodSources();
+            else if (tag == "Water") detected = perception.GetAllDetectableWaterSources();
+            else detected = perception.GetAllDetectableResourcesWithTag(tag);
+            if (detected == null || detected.Count == 0) return false;
+
+            float bestScore = float.MinValue;
+            Vector2 myPos = selfTr.position;
+            for (int i = 0; i < detected.Count; i++)
+            {
+                Transform t = detected[i];
+                if (t == null) continue;
+
+                bool unsafeBecauseWolf = tag == "Food" && IsFoodUnsafeBecauseOfWolf(t.position);
+                bool unsafeTarget = !IsTargetSafe(t.position);
+                if (unsafeBecauseWolf || unsafeTarget)
+                {
+                    sawUnsafe = true;
+                    continue;
+                }
+
+                float score = -Vector2.Distance(myPos, t.position);
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = t;
+                }
+            }
+
+            return best != null;
+        }
+
+        private Transform GetCommittedVisibleTarget(string tag)
+        {
+            if (activeLiveTarget == null) return null;
+            if (activeResourceTag != tag) return null;
+            if (activeMemoryTarget.HasValue) return null;
+            if (Time.time > activeResourceCommitUntil) return null;
+            if (!activeLiveTarget.gameObject.activeInHierarchy) return null;
+            if (!IsTargetSafe(activeLiveTarget.position)) return null;
+            if (perception == null || !perception.CanDetectResource(activeLiveTarget.position)) return null;
+            return activeLiveTarget;
+        }
+
+        private Vector2? GetCommittedMemoryTarget(string tag, System.Collections.Generic.List<ScoutMemory.MemoryPoint> list)
+        {
+            if (!activeMemoryTarget.HasValue) return null;
+            if (activeResourceTag != tag) return null;
+            if (Time.time > activeResourceCommitUntil) return null;
+            if (list == null || list.Count == 0) return null;
+
+            Vector2 pos = activeMemoryTarget.Value;
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (Vector2.Distance(list[i].position, pos) <= cfg.arriveDistance * 4f)
+                    return pos;
+            }
+            return null;
+        }
+
+        private void CommitLiveResource(string tag, Transform target)
+        {
+            activeResourceTag = tag;
+            activeLiveTarget = target;
+            activeMemoryTarget = null;
+            activeResourceCommitUntil = Time.time + cfg.resourceCommitSeconds;
+        }
+
+        private void CommitMemoryResource(string tag, Vector2 target)
+        {
+            activeResourceTag = tag;
+            activeMemoryTarget = target;
+            activeLiveTarget = null;
+            activeResourceCommitUntil = Time.time + cfg.resourceCommitSeconds;
+        }
+
+        private void ClearResourceCommit()
+        {
+            activeResourceTag = null;
+            activeMemoryTarget = null;
+            activeLiveTarget = null;
+            activeResourceCommitUntil = 0f;
+        }
+
         // -----------------------------------------------------------------
         // ACTIONS
         // -----------------------------------------------------------------
@@ -692,9 +784,10 @@ namespace LostBoyScout.AI
         private NodeStatus ActFleeSticky()
         {
             if (lastWolfTr == null) return NodeStatus.Failure;
+            ClearResourceCommit();
 
             state.StateLabel = "EscapeDanger";
-            state.Reason     = "Wolf nearby - fleeing";
+            state.Reason     = "Fleeing from wolf";
             state.TargetName = lastWolfTr.name;
 
             Vector2 wolfPos = lastWolfTr.position;
@@ -729,26 +822,19 @@ namespace LostBoyScout.AI
 
             steering.MoveTowards(cachedFleeTarget, EffectiveSpeed(), Time.deltaTime, cfg.arriveDistance);
             steering.ApplySeparation(lastWolfTr, cfg.separationDistance, cfg.separationStrength, Time.deltaTime);
+            DebugDecision("FLEE", "wolf=" + lastWolfTr.name + " fleeTarget=" + cachedFleeTarget.ToString("F2"));
 
             return NodeStatus.Running;
         }
 
         private NodeStatus ActMoveToExit()
         {
+            ClearResourceCommit();
             GetExitTarget(out Vector2 pos, out _, out Transform ve, out bool fromMemory);
 
             state.StateLabel = "GoToExit";
-
-            // Use the richer diagnosis string if it starts with LIFELINE,
-            // so the player sees the agent reasoning "I'm dying, exit is
-            // closer than food, go for the win" rather than a generic
-            // message.
-            bool lifeline = state.ExitDecision != null && state.ExitDecision.StartsWith("LIFELINE");
-            if (lifeline)
-                state.Reason = state.ExitDecision;
-            else
-                state.Reason = fromMemory ? "Exit remembered - going for the win"
-                                          : "Exit in sight - going for the win";
+            bool crisis = CondHungerCrisis() || CondWaterCrisis();
+            state.Reason = crisis ? "Exit lifeline - crisis escape" : "Moving to exit - stats safe";
 
             state.TargetName = fromMemory ? "Exit (remembered)" : (ve != null ? ve.name : "Exit");
 
@@ -769,15 +855,52 @@ namespace LostBoyScout.AI
         private NodeStatus ActMoveToVisibleTag(string tag, string stateLabel)
         {
             if (perception == null) return NodeStatus.Failure;
-            Transform t = perception.FindNearestDetectableResourceWithTag(tag);
-            if (t == null) return NodeStatus.Failure;
 
+            if (tag != "Food" && tag != "Water")
+            {
+                Transform plain = perception.FindNearestDetectableResourceWithTag(tag);
+                if (plain == null) return NodeStatus.Failure;
+
+                state.StateLabel = stateLabel;
+                state.Reason     = stateLabel + " - sensed " + tag.ToLower();
+                state.TargetName = plain.name;
+
+                bool plainArrived = steering.MoveTowards(plain.position, EffectiveSpeed(), Time.deltaTime, cfg.arriveDistance);
+                return plainArrived ? NodeStatus.Success : NodeStatus.Running;
+            }
+
+            Transform committed = GetCommittedVisibleTarget(tag);
+            Transform t = committed;
+            bool sawUnsafe = false;
+            if (t == null && !TryFindSafestVisibleResource(tag, out t, out sawUnsafe))
+            {
+                if (sawUnsafe)
+                {
+                    state.StateLabel = stateLabel;
+                    state.Reason = tag == "Food"
+                        ? "Food visible but unsafe - wolf nearby"
+                        : "Water visible but unsafe - wolf nearby";
+                    state.TargetName = "-";
+                    DebugDecision(tag.ToUpper() + "_VISIBLE", "Detected but unsafe near wolf/danger");
+                }
+                else
+                {
+                    DebugDecision(tag.ToUpper() + "_VISIBLE", "No detectable " + tag);
+                }
+                return NodeStatus.Failure;
+            }
+
+            CommitLiveResource(tag, t);
             state.StateLabel = stateLabel;
-            state.Reason     = stateLabel + " - sensed " + tag.ToLower();
+            state.Reason = tag == "Food"
+                ? "Hunger low - moving to visible food"
+                : "Water low - moving to visible water";
             state.TargetName = t.name;
             activeLiveTarget = t;
+            DebugDecision(tag.ToUpper() + "_VISIBLE", "Target=" + t.name + " dist=" + Vector2.Distance(selfTr.position, t.position).ToString("F2"));
 
             bool arrived = steering.MoveTowards(t.position, EffectiveSpeed(), Time.deltaTime, cfg.arriveDistance);
+            if (arrived) ClearResourceCommit();
             return arrived ? NodeStatus.Success : NodeStatus.Running;
         }
 
@@ -791,14 +914,38 @@ namespace LostBoyScout.AI
                                                string stateLabel, bool isFood)
         {
             if (memory == null) return NodeStatus.Failure;
-            if (!memory.TryGetNearest(list, selfTr.position, out Vector2 pos)) return NodeStatus.Failure;
+            string resourceTag = isFood ? "Food" : "Water";
+
+            Vector2? committed = GetCommittedMemoryTarget(resourceTag, list);
+            Vector2 pos;
+            if (committed.HasValue) pos = committed.Value;
+            else if (!memory.TryGetNearest(list, selfTr.position, out pos))
+            {
+                DebugDecision(resourceTag.ToUpper() + "_MEMORY", "No remembered " + resourceTag);
+                return NodeStatus.Failure;
+            }
+
+            if (!IsTargetSafe(pos))
+            {
+                if (isFood) memory.ForgetFoodNear(pos);
+                else        memory.ForgetWaterNear(pos);
+                ClearResourceCommit();
+                state.StateLabel = stateLabel;
+                state.Reason = "Target rejected - danger zone";
+                state.TargetName = "-";
+                DebugDecision(resourceTag.ToUpper() + "_MEMORY", "Rejected unsafe memory target " + pos.ToString("F2"), force: true);
+                return NodeStatus.Failure;
+            }
 
             state.StateLabel   = stateLabel;
-            state.Reason       = stateLabel + " - using MEMORY";
-            state.TargetName   = stateLabel + " @ memory";
+            state.Reason       = isFood ? "Hunger low - using remembered food"
+                                        : "Water low - using remembered water";
+            state.TargetName   = isFood ? "Food @ memory" : "Water @ memory";
             activeMemoryTarget = pos;
+            CommitMemoryResource(resourceTag, pos);
 
             float dist = Vector2.Distance(selfTr.position, pos);
+            DebugDecision(resourceTag.ToUpper() + "_MEMORY", "Target=" + pos.ToString("F2") + " dist=" + dist.ToString("F2"));
             if (dist < cfg.arriveDistance * 1.5f)
             {
                 // Stale - forget and let the tree re-evaluate.
@@ -806,7 +953,10 @@ namespace LostBoyScout.AI
                 else        memory.ForgetWaterNear(pos);
 
                 activeMemoryTarget = null;
-                return NodeStatus.Success;
+                ClearResourceCommit();
+                state.Reason = isFood ? "Forgot invalid food memory" : "Forgot invalid water memory";
+                DebugDecision(resourceTag.ToUpper() + "_MEMORY", "Arrived but pickup missing, forgot stale memory @ " + pos.ToString("F2"), force: true);
+                return NodeStatus.Failure;
             }
 
             steering.MoveTowards(pos, EffectiveSpeed(), Time.deltaTime, cfg.arriveDistance);
@@ -815,6 +965,7 @@ namespace LostBoyScout.AI
 
         private NodeStatus ActMoveToMemoryShelter()
         {
+            ClearResourceCommit();
             if (memory == null) return NodeStatus.Failure;
             if (!memory.TryGetNearest(memory.knownShelters, selfTr.position, out Vector2 pos))
                 return NodeStatus.Failure;
@@ -835,15 +986,25 @@ namespace LostBoyScout.AI
         /// </summary>
         private NodeStatus ActMoveToEmergencyGlobalTag(string tag, string stateLabel, bool fullMap)
         {
-            GameObject[] objs = GameObject.FindGameObjectsWithTag(tag);
-            if (objs == null || objs.Length == 0) return NodeStatus.Failure;
+            var candidates = GetGlobalResourceCandidates(tag);
+            if (candidates == null || candidates.Count == 0)
+            {
+                DebugDecision(tag.ToUpper() + "_GLOBAL", "No " + tag + " objects in scene");
+                return NodeStatus.Failure;
+            }
 
             Transform best = null;
             float bestDist = float.MaxValue;
+            bool rejectedForDanger = false;
             Vector2 myPos = selfTr.position;
-            for (int i = 0; i < objs.Length; i++)
+            for (int i = 0; i < candidates.Count; i++)
             {
-                Transform t = objs[i].transform;
+                Transform t = candidates[i];
+                if (!IsTargetSafe(t.position))
+                {
+                    rejectedForDanger = true;
+                    continue;
+                }
                 float d = Vector2.Distance(myPos, t.position);
                 if (d < bestDist)
                 {
@@ -852,21 +1013,72 @@ namespace LostBoyScout.AI
                 }
             }
 
-            if (best == null) return NodeStatus.Failure;
+            if (best == null)
+            {
+                if (rejectedForDanger)
+                {
+                    state.StateLabel = stateLabel;
+                    state.Reason = "Target rejected - danger zone";
+                    state.TargetName = "-";
+                    DebugDecision(tag.ToUpper() + "_GLOBAL", "All candidates rejected by danger filter");
+                }
+                return NodeStatus.Failure;
+            }
 
             float maxProbe = fullMap
                 ? Mathf.Max(cfg.resourceEmergencyProbeRange, WorldBoundsDiagonal())
                 : cfg.resourceSeekProbeRange;
-            if (bestDist > maxProbe) return NodeStatus.Failure;
+            if (bestDist > maxProbe)
+            {
+                DebugDecision(tag.ToUpper() + "_GLOBAL", "Nearest " + tag + " too far (" + bestDist.ToString("F2") + " > " + maxProbe.ToString("F2") + ")");
+                return NodeStatus.Failure;
+            }
 
             state.StateLabel = stateLabel;
-            state.Reason     = fullMap
-                ? "LIFELINE: crisis global " + tag.ToLower() + " (" + bestDist.ToString("F1") + "u)"
-                : "Seek: global " + tag.ToLower() + " (" + bestDist.ToString("F1") + "u)";
+            state.Reason     = tag == "Food"
+                ? "Hunger low - searching for food"
+                : "Water low - searching for water";
             state.TargetName = best.name;
+            DebugDecision(tag.ToUpper() + "_GLOBAL", "Target=" + best.name + " dist=" + bestDist.ToString("F2"));
+
+            CommitLiveResource(tag, best);
 
             bool arrived = steering.MoveTowards(best.position, EffectiveSpeed(), Time.deltaTime, cfg.arriveDistance);
+            if (arrived) ClearResourceCommit();
             return arrived ? NodeStatus.Success : NodeStatus.Running;
+        }
+
+        private System.Collections.Generic.List<Transform> GetGlobalResourceCandidates(string tag)
+        {
+            var result = new System.Collections.Generic.List<Transform>();
+
+            try
+            {
+                GameObject[] tagged = GameObject.FindGameObjectsWithTag(tag);
+                if (tagged != null)
+                {
+                    for (int i = 0; i < tagged.Length; i++)
+                        result.Add(tagged[i].transform);
+                }
+            }
+            catch (UnityException)
+            {
+                // Tag may not exist in Tag Manager.
+            }
+
+            if (tag == "Food" || tag == "Water")
+            {
+                ItemPickup[] pickups = UnityEngine.Object.FindObjectsByType<ItemPickup>(FindObjectsSortMode.None);
+                ItemPickup.PickupType wanted = tag == "Food" ? ItemPickup.PickupType.Food : ItemPickup.PickupType.Water;
+                for (int i = 0; i < pickups.Length; i++)
+                {
+                    ItemPickup p = pickups[i];
+                    if (p == null || p.pickupType != wanted) continue;
+                    if (!result.Contains(p.transform)) result.Add(p.transform);
+                }
+            }
+
+            return result;
         }
 
         /// <summary>
@@ -877,9 +1089,11 @@ namespace LostBoyScout.AI
         /// </summary>
         private NodeStatus ActCrisisWander(string reason)
         {
+            ClearResourceCommit();
             state.StateLabel = "Explore";
             state.Reason     = reason;
             state.TargetName = "-";
+            DebugDecision("CRISIS_WANDER", reason + " | target=" + wanderTarget.ToString("F2"));
 
             StepWander(crisis: true);
             return NodeStatus.Running;
@@ -887,6 +1101,7 @@ namespace LostBoyScout.AI
 
         private NodeStatus ActWander()
         {
+            ClearResourceCommit();
             state.StateLabel = "Explore";
             state.Reason     = "No urgent needs - exploring";
             state.TargetName = "-";
@@ -901,14 +1116,35 @@ namespace LostBoyScout.AI
 
             bool reached = Vector2.Distance(selfTr.position, wanderTarget) < cfg.arriveDistance;
             bool stuck   = steering.HasBeenStuckFor(cfg.stuckRepickSeconds);
+            bool nearEdge = IsNearWorldEdge(selfTr.position);
+            bool targetNearEdge = IsNearWorldEdge(wanderTarget);
 
-            if (wanderTimer <= 0f || reached || stuck)
+            if (wanderTimer <= 0f || reached || stuck || (nearEdge && targetNearEdge))
             {
+                if (stuck)
+                {
+                    lastFailedSearchTarget = wanderTarget;
+                    hasFailedSearchTarget = true;
+                    state.Reason = nearEdge ? "Stuck near boundary - reselecting target" : "Re-picked search target";
+                    DebugDecision("WANDER", state.Reason + " old=" + lastFailedSearchTarget.ToString("F2"), force: true);
+                }
+                else if (nearEdge && targetNearEdge)
+                {
+                    state.Reason = "Moving away from map edge";
+                    DebugDecision("WANDER", state.Reason + " pos=" + ((Vector2)selfTr.position).ToString("F2"), force: true);
+                }
+
                 PickWanderTarget(fastRepick: crisis);
                 if (stuck)
                 {
                     steering.ResetStuck();
-                    steering.ApplyNudge(selfTr.position);
+                    Vector2 nudgeAnchor = selfTr.position;
+                    if (nearEdge)
+                    {
+                        Vector2 towardCenter = (steering.WorldCenter() - (Vector2)selfTr.position).normalized;
+                        nudgeAnchor = (Vector2)selfTr.position - towardCenter;
+                    }
+                    steering.ApplyNudge(nudgeAnchor);
                 }
             }
 
@@ -923,22 +1159,85 @@ namespace LostBoyScout.AI
         /// </summary>
         private void PickWanderTarget(bool fastRepick)
         {
-            Vector2 best = new Vector2(Random.Range(cfg.minX, cfg.maxX), Random.Range(cfg.minY, cfg.maxY));
-
-            for (int attempt = 0; attempt < 6; attempt++)
-            {
-                Vector2 candidate = new Vector2(Random.Range(cfg.minX, cfg.maxX), Random.Range(cfg.minY, cfg.maxY));
-                if (memory != null && memory.IsNearKnownDanger(candidate)) continue;
-                if (Vector2.Distance(candidate, selfTr.position) < cfg.exploreRadius) continue;
-                best = candidate;
-                break;
-            }
-
-            wanderTarget = steering.ClampToWorld(best);
+            wanderTarget = GetSafeSearchTarget();
 
             float baseHold      = fastRepick ? cfg.crisisExploreChangeTime : cfg.exploreChangeTime;
-            float estimatedTravel = Vector2.Distance(selfTr.position, best) / Mathf.Max(cfg.moveSpeed, 0.1f);
+            float estimatedTravel = Vector2.Distance(selfTr.position, wanderTarget) / Mathf.Max(cfg.moveSpeed, 0.1f);
             wanderTimer           = Mathf.Max(baseHold, estimatedTravel + 1f);
+        }
+
+        private Vector2 GetSafeSearchTarget()
+        {
+            Vector2 best = steering.ClampToWorld(selfTr.position);
+            float bestScore = float.MinValue;
+
+            int samples = Mathf.Max(4, cfg.searchSampleCount);
+            for (int i = 0; i < samples; i++)
+            {
+                Vector2 candidate = new Vector2(
+                    Random.Range(cfg.minX, cfg.maxX),
+                    Random.Range(cfg.minY, cfg.maxY));
+                float score = ScoreSearchCandidate(candidate);
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = candidate;
+                }
+            }
+
+            if (bestScore == float.MinValue)
+            {
+                return steering.ClampToWorld(steering.WorldCenter());
+            }
+
+            return steering.ClampToWorld(best);
+        }
+
+        private float ScoreSearchCandidate(Vector2 candidate)
+        {
+            candidate = steering.ClampToWorld(candidate);
+
+            float score = 0f;
+            float dist = Vector2.Distance(selfTr.position, candidate);
+            if (dist < cfg.exploreRadius * 0.8f) score -= 6f;
+            if (dist > cfg.exploreRadius * 5f) score -= 2f;
+            else score += 2f;
+
+            if (memory != null && memory.IsNearKnownDanger(candidate)) score -= 12f;
+            if (lastWolfTr != null)
+            {
+                float wolfD = Vector2.Distance(lastWolfTr.position, candidate);
+                if (wolfD < cfg.dangerRange * 1.3f) score -= 10f;
+                else score += Mathf.Min(4f, wolfD * 0.15f);
+            }
+
+            float edgeClearance = steering.DistanceToNearestEdge(candidate);
+            if (edgeClearance < cfg.searchEdgePenaltyDistance)
+            {
+                float t = 1f - (edgeClearance / Mathf.Max(0.1f, cfg.searchEdgePenaltyDistance));
+                score -= 8f * t;
+            }
+
+            if (hasFailedSearchTarget)
+            {
+                float failedD = Vector2.Distance(candidate, lastFailedSearchTarget);
+                if (failedD < cfg.exploreRadius) score -= 7f;
+            }
+
+            if (owner != null && memory != null)
+            {
+                if (owner.hunger < cfg.hungerSeekThreshold && memory.TryGetNearest(memory.knownFood, candidate, out Vector2 foodPos))
+                    score += Mathf.Clamp(6f - Vector2.Distance(candidate, foodPos), 0f, 6f);
+                if (owner.water < cfg.waterSeekThreshold && memory.TryGetNearest(memory.knownWater, candidate, out Vector2 waterPos))
+                    score += Mathf.Clamp(6f - Vector2.Distance(candidate, waterPos), 0f, 6f);
+            }
+
+            return score;
+        }
+
+        private bool IsNearWorldEdge(Vector2 position)
+        {
+            return steering.IsNearWorldEdge(position, cfg.edgeAvoidanceMargin);
         }
 
         /// <summary>
