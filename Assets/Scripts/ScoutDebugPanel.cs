@@ -80,9 +80,6 @@ public class ScoutDebugPanel : MonoBehaviour
             sb.AppendLine("<b>Active Node:</b> <color=#9cdcfe>" + scout.ActiveBTPath + "</color>");
         }
 
-        // Decision reason (set by ScoutAI every frame)
-        sb.AppendLine("<b>Reason:</b> " + (string.IsNullOrEmpty(scout.CurrentReason) ? "-" : scout.CurrentReason));
-
         // Target
         if (scout.CurrentTargetName != null)
         {
@@ -105,10 +102,16 @@ public class ScoutDebugPanel : MonoBehaviour
         sb.AppendLine("<b>Rain :</b> " + envRain);
 
         // Perception
+        int visibleFood = 0;
+        int visibleWater = 0;
         if (perception != null)
         {
+            visibleFood = perception.GetAllVisibleFoodSources().Count;
+            visibleWater = perception.GetAllVisibleWaterSources().Count;
             sb.AppendLine("<b>Vision Range:</b> "  + perception.GetEffectiveVisionRange().ToString("F1"));
             sb.AppendLine("<b>Hearing Range:</b> " + perception.GetEffectiveHearingRange().ToString("F1"));
+            sb.AppendLine("<b>Visible Food count:</b> " + visibleFood);
+            sb.AppendLine("<b>Visible Water count:</b> " + visibleWater);
         }
 
         // Danger flag
@@ -135,16 +138,38 @@ public class ScoutDebugPanel : MonoBehaviour
         sb.AppendLine("<color=#cccccc>-------------------------</color>");
 
         // Memory
+        int knownFood = 0;
+        int knownWater = 0;
         if (memory != null)
         {
+            knownFood = memory.FoodCount;
+            knownWater = memory.WaterCount;
             sb.AppendLine("<b>Known Danger Zones:</b> " + memory.DangerCount);
-            sb.AppendLine("<b>Known Food:</b> "         + memory.FoodCount);
-            sb.AppendLine("<b>Known Water:</b> "        + memory.WaterCount);
+            sb.AppendLine("<b>Known Food count:</b> "   + knownFood);
+            sb.AppendLine("<b>Known Water count:</b> "  + knownWater);
             sb.AppendLine("<b>Known Shelter:</b> "      + memory.ShelterCount);
             sb.AppendLine("<b>Known Exit:</b> "         + memory.ExitCount);
         }
 
+        sb.AppendLine("<b>Current reason:</b> " + BuildKnowledgeReason(knownFood, knownWater, visibleFood, visibleWater));
+
         return sb.ToString();
+    }
+
+    private string BuildKnowledgeReason(int knownFood, int knownWater, int visibleFood, int visibleWater)
+    {
+        if (visibleFood > 0) return "<color=#ffd86b>Food detected in vision cone</color>";
+        if (visibleWater > 0) return "<color=#7ccfff>Water detected in vision cone</color>";
+
+        string reason = string.IsNullOrEmpty(scout.CurrentReason) ? string.Empty : scout.CurrentReason;
+        string lower = reason.ToLowerInvariant();
+
+        if (lower.Contains("remembered food")) return "Using remembered food";
+        if (lower.Contains("remembered water")) return "Using remembered water";
+        if (lower.Contains("food") && knownFood <= 0) return "No known food - exploring";
+        if (lower.Contains("water") && knownWater <= 0) return "No known water - exploring";
+
+        return string.IsNullOrEmpty(reason) ? "-" : reason;
     }
 
     /// <summary>
