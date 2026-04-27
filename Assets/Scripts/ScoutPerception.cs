@@ -275,6 +275,20 @@ public class ScoutPerception : MonoBehaviour
         return result;
     }
 
+    public List<Transform> GetAllVisibleFoodSources()
+    {
+        List<Transform> result = GetAllVisibleWithTag("Food");
+        MergeUnique(result, GetAllVisiblePickups(ItemPickup.PickupType.Food));
+        return result;
+    }
+
+    public List<Transform> GetAllVisibleWaterSources()
+    {
+        List<Transform> result = GetAllVisibleWithTag("Water");
+        MergeUnique(result, GetAllVisiblePickups(ItemPickup.PickupType.Water));
+        return result;
+    }
+
     private Transform FindNearestDetectablePickup(ItemPickup.PickupType type)
     {
         ItemPickup[] pickups = FindObjectsByType<ItemPickup>(FindObjectsSortMode.None);
@@ -304,6 +318,19 @@ public class ScoutPerception : MonoBehaviour
             ItemPickup p = pickups[i];
             if (p == null || p.pickupType != type) continue;
             if (CanDetectResource(p.transform.position)) result.Add(p.transform);
+        }
+        return result;
+    }
+
+    private List<Transform> GetAllVisiblePickups(ItemPickup.PickupType type)
+    {
+        List<Transform> result = new List<Transform>();
+        ItemPickup[] pickups = FindObjectsByType<ItemPickup>(FindObjectsSortMode.None);
+        for (int i = 0; i < pickups.Length; i++)
+        {
+            ItemPickup p = pickups[i];
+            if (p == null || p.pickupType != type) continue;
+            if (CanSee(p.transform.position)) result.Add(p.transform);
         }
         return result;
     }
