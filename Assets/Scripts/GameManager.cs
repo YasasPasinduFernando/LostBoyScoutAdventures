@@ -134,11 +134,25 @@ public class GameManager : MonoBehaviour
     [Tooltip("Optional rain UI image/sprite overlay shown while isRaining is true.")]
     [SerializeField] private GameObject rainOverlay;
 
+    [Header("Rain Overlay Styling")]
+    [Tooltip("Turns the rain overlay image into a subdued glass-rain look at runtime.")]
+    [SerializeField] private bool useGlassRainOverlay = true;
+    [SerializeField] private Color rainGlassTint = new Color(0.88f, 0.92f, 0.97f, 1f);
+    [SerializeField, Range(0.05f, 0.6f)] private float rainGlassAlpha = 0.22f;
+    [SerializeField, Range(0.5f, 3f)] private float rainGlassContrast = 1.55f;
+    [SerializeField, Range(0f, 1f)] private float rainGlassThreshold = 0.48f;
+
     [Header("Win / Lose Colors")]
     [Tooltip("Soft green used for the WIN message.")]
     [SerializeField] private Color winColor  = new Color(0.3f, 1f, 0.3f);
     [Tooltip("Soft red used for the LOSE message.")]
     [SerializeField] private Color loseColor = new Color(1f, 0.3f, 0.3f);
+
+    private Material rainOverlayRuntimeMaterial;
+    private static readonly int TintId = Shader.PropertyToID("_Tint");
+    private static readonly int AlphaId = Shader.PropertyToID("_Alpha");
+    private static readonly int ContrastId = Shader.PropertyToID("_Contrast");
+    private static readonly int ThresholdId = Shader.PropertyToID("_Threshold");
 
     // ---------------------------------------------------------------
     // UNPREDICTABILITY SEEDING
@@ -180,10 +194,14 @@ public class GameManager : MonoBehaviour
         if (helicopterIndicator != null) helicopterIndicator.SetActive(false);
         SetRainVisualActive(false);
         SetNightVisualActive(false);
+        ConfigureOverlayAsNonBlocking(nightOverlay);
+        ConfigureOverlayAsNonBlocking(rainOverlay);
+        ConfigureRainOverlayAppearance();
         if (restartButton != null)
         {
             restartButton.onClick.RemoveAllListeners();
             restartButton.onClick.AddListener(RestartGame);
+            restartButton.interactable = true;
         }
 
         if (scout == null) scout = FindFirstObjectByType<ScoutAI>();
@@ -205,6 +223,27 @@ public class GameManager : MonoBehaviour
         s.minValue     = 0f;
         s.maxValue     = 100f;
         s.wholeNumbers = false;
+    }
+
+    private void ConfigureRainOverlayAppearance()
+    {
+        if (!useGlassRainOverlay || rainOverlay == null) return;
+
+        Image overlayImage = rainOverlay.GetComponent<Image>();
+        if (overlayImage == null || overlayImage.sprite == null) return;
+
+        Shader shader = Shader.Find("UI/GlassRainOverlay");
+        if (shader == null) return;
+
+        rainOverlayRuntimeMaterial = new Material(shader);
+        rainOverlayRuntimeMaterial.SetTexture("_MainTex", overlayImage.sprite.texture);
+        rainOverlayRuntimeMaterial.SetColor(TintId, rainGlassTint);
+        rainOverlayRuntimeMaterial.SetFloat(AlphaId, rainGlassAlpha);
+        rainOverlayRuntimeMaterial.SetFloat(ContrastId, rainGlassContrast);
+        rainOverlayRuntimeMaterial.SetFloat(ThresholdId, rainGlassThreshold);
+        overlayImage.material = rainOverlayRuntimeMaterial;
+        overlayImage.color = Color.white;
+        overlayImage.raycastTarget = false;
     }
 
     private void Update()
@@ -470,8 +509,17 @@ public class GameManager : MonoBehaviour
 
     private void ShowGameOverPanel()
     {
-        if (gameOverPanel != null) gameOverPanel.SetActive(true);
-        if (restartButton != null) restartButton.gameObject.SetActive(true);
+        if (gameOverPanel != null)
+        {
+            gameOverPanel.SetActive(true);
+            gameOverPanel.transform.SetAsLastSibling();
+        }
+        if (restartButton != null)
+        {
+            restartButton.gameObject.SetActive(true);
+            restartButton.interactable = true;
+            restartButton.transform.SetAsLastSibling();
+        }
     }
 
     /// <summary>
@@ -548,6 +596,24 @@ public class GameManager : MonoBehaviour
         {
             bool rescueReady = survivalTimer >= rescueUnlockTime && !win && !lose;
             helicopterIndicator.SetActive(rescueReady);
+        }
+    }
+
+    private void ConfigureOverlayAsNonBlocking(GameObject overlay)
+    {
+        if (overlay == null) return;
+
+        Graphic[] graphics = overlay.GetComponentsInChildren<Graphic>(true);
+        for (int i = 0; i < graphics.Length; i++)
+        {
+            graphics[i].raycastTarget = false;
+        }
+
+        CanvasGroup[] canvasGroups = overlay.GetComponentsInChildren<CanvasGroup>(true);
+        for (int i = 0; i < canvasGroups.Length; i++)
+        {
+            canvasGroups[i].blocksRaycasts = false;
+            canvasGroups[i].interactable = false;
         }
     }
 }
