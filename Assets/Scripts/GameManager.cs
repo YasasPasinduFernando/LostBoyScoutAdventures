@@ -123,6 +123,14 @@ public class GameManager : MonoBehaviour
     [Tooltip("Optional world/UI marker shown once helicopter rescue becomes possible. This makes rescue state obvious during demos.")]
     [SerializeField] private GameObject helicopterIndicator;
 
+    [Header("Weather Visuals (optional)")]
+    [Tooltip("Optional ParticleSystem/GameObject shown while isRaining is true.")]
+    [SerializeField] private GameObject rainEffect;
+    [Tooltip("Optional dark UI image/sprite shown while isNight is true.")]
+    [SerializeField] private GameObject nightOverlay;
+    [Tooltip("Optional rain UI image/sprite overlay shown while isRaining is true.")]
+    [SerializeField] private GameObject rainOverlay;
+
     [Header("Win / Lose Colors")]
     [Tooltip("Soft green used for the WIN message.")]
     [SerializeField] private Color winColor  = new Color(0.3f, 1f, 0.3f);
@@ -167,6 +175,8 @@ public class GameManager : MonoBehaviour
         }
         if (gameOverPanel != null) gameOverPanel.SetActive(false);
         if (helicopterIndicator != null) helicopterIndicator.SetActive(false);
+        SetRainVisualActive(false);
+        SetNightVisualActive(false);
         if (restartButton != null)
         {
             restartButton.onClick.RemoveAllListeners();
@@ -223,6 +233,7 @@ public class GameManager : MonoBehaviour
             // Flip day <-> night and reset the timer.
             isNight    = !isNight;
             cycleTimer = isNight ? nightDuration : dayDuration;
+            SetNightVisualActive(isNight);
 
             Debug.Log(isNight ? "Night has fallen..." : "The sun rises!");
         }
@@ -237,6 +248,8 @@ public class GameManager : MonoBehaviour
         if (!rainEnabled)
         {
             isRaining = false;
+            SetRainVisualActive(false);
+            SetRainOverlayActive(false);
             return;
         }
 
@@ -247,6 +260,8 @@ public class GameManager : MonoBehaviour
             if (rainEndTimer <= 0f)
             {
                 isRaining = false;
+                SetRainVisualActive(false);
+                SetRainOverlayActive(false);
                 Debug.Log("The rain has stopped.");
             }
         }
@@ -262,9 +277,79 @@ public class GameManager : MonoBehaviour
                 {
                     isRaining    = true;
                     rainEndTimer = rainDuration;
+                    SetRainVisualActive(true);
+                    SetRainOverlayActive(true);
                     Debug.Log("It started raining!");
                 }
             }
+        }
+    }
+
+    public void ToggleNight()
+    {
+        SetNight(!isNight);
+    }
+
+    public void SetNight(bool active)
+    {
+        isNight = active;
+        cycleTimer = isNight ? nightDuration : dayDuration;
+        SetNightVisualActive(isNight);
+        Debug.Log(isNight ? "Night forced on." : "Day forced on.");
+    }
+
+    public void ToggleRain()
+    {
+        SetRain(!isRaining);
+    }
+
+    public void SetRain(bool active)
+    {
+        if (!rainEnabled && active) rainEnabled = true;
+
+        isRaining = active;
+        if (isRaining)
+        {
+            rainEndTimer = rainDuration;
+            rainCheckTimer = rainCheckInterval;
+        }
+        else
+        {
+            rainCheckTimer = rainCheckInterval;
+        }
+
+        SetRainVisualActive(isRaining);
+        SetRainOverlayActive(isRaining);
+        Debug.Log(isRaining ? "Rain forced on." : "Rain forced off.");
+    }
+
+    public void ClearWeather()
+    {
+        SetNight(false);
+        SetRain(false);
+    }
+
+    private void SetRainVisualActive(bool active)
+    {
+        if (rainEffect != null && rainEffect.activeSelf != active)
+        {
+            rainEffect.SetActive(active);
+        }
+    }
+
+    private void SetNightVisualActive(bool active)
+    {
+        if (nightOverlay != null && nightOverlay.activeSelf != active)
+        {
+            nightOverlay.SetActive(active);
+        }
+    }
+
+    private void SetRainOverlayActive(bool active)
+    {
+        if (rainOverlay != null && rainOverlay.activeSelf != active)
+        {
+            rainOverlay.SetActive(active);
         }
     }
 
@@ -403,6 +488,9 @@ public class GameManager : MonoBehaviour
         {
             dayNightText.text = isNight ? "Night" : "Day";
         }
+
+        SetNightVisualActive(isNight);
+        SetRainOverlayActive(isRaining);
 
         if (stateText != null)
         {
