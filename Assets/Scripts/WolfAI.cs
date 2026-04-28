@@ -115,6 +115,18 @@ public class WolfAI : MonoBehaviour
     private Vector2 homePosition;
 
     public string ActivePath => brainState != null ? brainState.ActivePath : "";
+    public float VisionAngle => visionAngle;
+    public float DetectionRange => detectionRange;
+    public float CurrentVisionRange
+    {
+        get
+        {
+            float range = detectionRange;
+            if (gameManager != null && gameManager.isNight)
+                range *= nightDetectionMultiplier;
+            return range;
+        }
+    }
 
     // ---------------------------------------------------------------
     // LIFECYCLE

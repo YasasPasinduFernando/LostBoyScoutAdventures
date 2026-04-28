@@ -171,6 +171,11 @@ public class ScoutMemory : MonoBehaviour
         knownExits.Clear();
     }
 
+    public void ClearFoodMemory()   { knownFood.Clear(); }
+    public void ClearWaterMemory()  { knownWater.Clear(); }
+    public void ClearShelterMemory(){ knownShelters.Clear(); }
+    public void ClearExitMemory()   { knownExits.Clear(); }
+
     // ---------------------------------------------------------------
     // FORGET (public API - call when a remembered resource is consumed
     // or has otherwise disappeared from the world)
