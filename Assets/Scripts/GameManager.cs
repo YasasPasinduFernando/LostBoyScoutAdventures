@@ -99,6 +99,9 @@ public class GameManager : MonoBehaviour
     [Tooltip("Shows the final result message.")]
     public TextMeshProUGUI resultText;
 
+    [Tooltip("Optional large environment announcement overlay (night/day/rain).")]
+    [SerializeField] private EnvironmentAnnouncementOverlay environmentAnnouncement;
+
     [Header("Scout Stat Sliders (optional - drag UI Sliders here)")]
     [Tooltip("Scout to read stats from. Leave empty to auto-find in the scene.")]
     public ScoutAI scout;
@@ -184,6 +187,7 @@ public class GameManager : MonoBehaviour
         }
 
         if (scout == null) scout = FindFirstObjectByType<ScoutAI>();
+        if (environmentAnnouncement == null) environmentAnnouncement = FindFirstObjectByType<EnvironmentAnnouncementOverlay>();
 
         SetupSlider(hungerSlider);
         SetupSlider(waterSlider);
@@ -234,6 +238,9 @@ public class GameManager : MonoBehaviour
             isNight    = !isNight;
             cycleTimer = isNight ? nightDuration : dayDuration;
             SetNightVisualActive(isNight);
+            ShowEnvironmentAnnouncement(isNight ? "Night has fallen" : "Daylight", isNight
+                ? new Color(0.72f, 0.84f, 1f, 1f)
+                : new Color(1f, 0.93f, 0.62f, 1f));
 
             Debug.Log(isNight ? "Night has fallen..." : "The sun rises!");
         }
@@ -262,6 +269,7 @@ public class GameManager : MonoBehaviour
                 isRaining = false;
                 SetRainVisualActive(false);
                 SetRainOverlayActive(false);
+                ShowEnvironmentAnnouncement("Rain stopped", new Color(0.86f, 0.95f, 1f, 1f));
                 Debug.Log("The rain has stopped.");
             }
         }
@@ -279,6 +287,7 @@ public class GameManager : MonoBehaviour
                     rainEndTimer = rainDuration;
                     SetRainVisualActive(true);
                     SetRainOverlayActive(true);
+                    ShowEnvironmentAnnouncement("Rain started", new Color(0.66f, 0.9f, 1f, 1f));
                     Debug.Log("It started raining!");
                 }
             }
@@ -292,9 +301,13 @@ public class GameManager : MonoBehaviour
 
     public void SetNight(bool active)
     {
+        if (isNight == active) return;
         isNight = active;
         cycleTimer = isNight ? nightDuration : dayDuration;
         SetNightVisualActive(isNight);
+        ShowEnvironmentAnnouncement(isNight ? "Night has fallen" : "Daylight", isNight
+            ? new Color(0.72f, 0.84f, 1f, 1f)
+            : new Color(1f, 0.93f, 0.62f, 1f));
         Debug.Log(isNight ? "Night forced on." : "Day forced on.");
     }
 
@@ -306,6 +319,7 @@ public class GameManager : MonoBehaviour
     public void SetRain(bool active)
     {
         if (!rainEnabled && active) rainEnabled = true;
+        if (isRaining == active) return;
 
         isRaining = active;
         if (isRaining)
@@ -320,6 +334,8 @@ public class GameManager : MonoBehaviour
 
         SetRainVisualActive(isRaining);
         SetRainOverlayActive(isRaining);
+        ShowEnvironmentAnnouncement(isRaining ? "Rain started" : "Rain stopped",
+            isRaining ? new Color(0.66f, 0.9f, 1f, 1f) : new Color(0.86f, 0.95f, 1f, 1f));
         Debug.Log(isRaining ? "Rain forced on." : "Rain forced off.");
     }
 
@@ -350,6 +366,14 @@ public class GameManager : MonoBehaviour
         if (rainOverlay != null && rainOverlay.activeSelf != active)
         {
             rainOverlay.SetActive(active);
+        }
+    }
+
+    private void ShowEnvironmentAnnouncement(string message, Color color)
+    {
+        if (environmentAnnouncement != null)
+        {
+            environmentAnnouncement.Show(message, color);
         }
     }
 
