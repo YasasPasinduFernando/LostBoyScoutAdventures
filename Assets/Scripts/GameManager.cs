@@ -206,6 +206,7 @@ public class GameManager : MonoBehaviour
 
         if (scout == null) scout = FindFirstObjectByType<ScoutAI>();
         if (environmentAnnouncement == null) environmentAnnouncement = FindFirstObjectByType<EnvironmentAnnouncementOverlay>();
+        RefreshEnvironmentWarning();
 
         SetupSlider(hungerSlider);
         SetupSlider(waterSlider);
@@ -261,6 +262,7 @@ public class GameManager : MonoBehaviour
         UpdateRain();
         UpdateRescue();
         UpdateUI();
+        RefreshEnvironmentWarning();
     }
 
     // ---------------------------------------------------------------
@@ -280,6 +282,7 @@ public class GameManager : MonoBehaviour
             ShowEnvironmentAnnouncement(isNight ? "Night has fallen" : "Daylight", isNight
                 ? new Color(0.72f, 0.84f, 1f, 1f)
                 : new Color(1f, 0.93f, 0.62f, 1f));
+            RefreshEnvironmentWarning();
 
             Debug.Log(isNight ? "Night has fallen..." : "The sun rises!");
         }
@@ -309,6 +312,7 @@ public class GameManager : MonoBehaviour
                 SetRainVisualActive(false);
                 SetRainOverlayActive(false);
                 ShowEnvironmentAnnouncement("Rain stopped", new Color(0.86f, 0.95f, 1f, 1f));
+                RefreshEnvironmentWarning();
                 Debug.Log("The rain has stopped.");
             }
         }
@@ -327,6 +331,7 @@ public class GameManager : MonoBehaviour
                     SetRainVisualActive(true);
                     SetRainOverlayActive(true);
                     ShowEnvironmentAnnouncement("Rain started", new Color(0.66f, 0.9f, 1f, 1f));
+                    RefreshEnvironmentWarning();
                     Debug.Log("It started raining!");
                 }
             }
@@ -347,6 +352,7 @@ public class GameManager : MonoBehaviour
         ShowEnvironmentAnnouncement(isNight ? "Night has fallen" : "Daylight", isNight
             ? new Color(0.72f, 0.84f, 1f, 1f)
             : new Color(1f, 0.93f, 0.62f, 1f));
+        RefreshEnvironmentWarning();
         Debug.Log(isNight ? "Night forced on." : "Day forced on.");
     }
 
@@ -375,6 +381,7 @@ public class GameManager : MonoBehaviour
         SetRainOverlayActive(isRaining);
         ShowEnvironmentAnnouncement(isRaining ? "Rain started" : "Rain stopped",
             isRaining ? new Color(0.66f, 0.9f, 1f, 1f) : new Color(0.86f, 0.95f, 1f, 1f));
+        RefreshEnvironmentWarning();
         Debug.Log(isRaining ? "Rain forced on." : "Rain forced off.");
     }
 
@@ -414,6 +421,32 @@ public class GameManager : MonoBehaviour
         {
             environmentAnnouncement.Show(message, color);
         }
+    }
+
+    private void RefreshEnvironmentWarning()
+    {
+        if (environmentAnnouncement == null) return;
+
+        string message = string.Empty;
+        Color color = new Color(1f, 0.84f, 0.3f, 1f);
+
+        if (isNight && isRaining)
+        {
+            message = "Danger: night + rain reduce vision";
+            color = new Color(1f, 0.62f, 0.28f, 1f);
+        }
+        else if (isNight)
+        {
+            message = "Danger: night reduces vision";
+            color = new Color(0.95f, 0.86f, 0.36f, 1f);
+        }
+        else if (isRaining)
+        {
+            message = "Warning: rain reduces vision";
+            color = new Color(0.7f, 0.9f, 1f, 1f);
+        }
+
+        environmentAnnouncement.SetPersistentWarning(message, color, !string.IsNullOrEmpty(message));
     }
 
     // ---------------------------------------------------------------

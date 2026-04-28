@@ -115,6 +115,9 @@ public class WolfAI : MonoBehaviour
     private Vector2 homePosition;
 
     public string ActivePath => brainState != null ? brainState.ActivePath : "";
+    public Vector2 CurrentFacing => brainState != null && brainState.Facing.sqrMagnitude > 0.0001f
+        ? brainState.Facing.normalized
+        : Vector2.right;
     public float VisionAngle => visionAngle;
     public float DetectionRange => detectionRange;
     public float CurrentVisionRange
