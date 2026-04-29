@@ -14,10 +14,13 @@ public class WolfActionLabelView : MonoBehaviour
 
     private WolfAI wolf;
     private TextMeshPro label;
+    private GameManager gameManager;
 
     private void Awake()
     {
         wolf = GetComponent<WolfAI>();
+
+        gameManager = FindFirstObjectByType<GameManager>();
 
         GameObject labelObject = new GameObject("Wolf Action Label");
         labelObject.transform.SetParent(transform, false);
@@ -36,6 +39,13 @@ public class WolfActionLabelView : MonoBehaviour
     private void LateUpdate()
     {
         if (wolf == null || label == null) return;
+
+        if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
+        if (gameManager != null && (gameManager.win || gameManager.lose))
+        {
+            label.text = string.Empty;
+            return;
+        }
 
         label.transform.localPosition = worldOffset;
 

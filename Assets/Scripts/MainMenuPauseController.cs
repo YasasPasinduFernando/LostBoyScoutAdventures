@@ -24,6 +24,13 @@ public class MainMenuPauseController : MonoBehaviour
         Level2
     }
 
+    private enum GameDifficulty
+    {
+        Easy,
+        Normal,
+        Hard
+    }
+
     [Header("Panels")]
     [SerializeField] private GameObject mainMenuPanel;
     [SerializeField] private GameObject pauseMenuPanel;
@@ -47,6 +54,9 @@ public class MainMenuPauseController : MonoBehaviour
     private bool hasPlayedAtLeastOnce;
     private PlayControlMode selectedMode = PlayControlMode.AI;
     private GameLevel selectedLevel = GameLevel.Level1;
+    private GameDifficulty selectedDifficulty = GameDifficulty.Normal;
+    private bool selectedAutoRescue = true;
+    private bool selectedDebugMode = false;
     private ScoutAI scoutAI;
     private GameManager gameManager;
 
@@ -54,6 +64,12 @@ public class MainMenuPauseController : MonoBehaviour
     private static bool hasPendingShowMainMenu;
     private static PlayControlMode pendingRestartMode = PlayControlMode.AI;
     private static GameLevel pendingRestartLevel = GameLevel.Level1;
+    private static GameDifficulty pendingRestartDifficulty = GameDifficulty.Normal;
+    private static bool pendingRestartAutoRescue = true;
+    private static bool pendingRestartDebugMode = false;
+    private static bool globalDebugModeEnabled = false;
+
+    public static bool IsDebugModeEnabledGlobal() => globalDebugModeEnabled;
 
     private void Start()
     {
@@ -62,11 +78,16 @@ public class MainMenuPauseController : MonoBehaviour
         EnsureMainMenuButtons();
         EnsurePauseMenuButtons();
         if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
+        if (gameManager != null) selectedAutoRescue = gameManager.IsAutoHelicopterRescueEnabled;
+        selectedDebugMode = globalDebugModeEnabled;
 
         if (hasPendingRestartMode)
         {
             selectedMode = pendingRestartMode;
             selectedLevel = pendingRestartLevel;
+            selectedDifficulty = pendingRestartDifficulty;
+            selectedAutoRescue = pendingRestartAutoRescue;
+            selectedDebugMode = pendingRestartDebugMode;
             hasPendingRestartMode = false;
             StartGameInternal();
             return;
@@ -76,8 +97,14 @@ public class MainMenuPauseController : MonoBehaviour
         {
             selectedMode = pendingRestartMode;
             selectedLevel = pendingRestartLevel;
+            selectedDifficulty = pendingRestartDifficulty;
+            selectedAutoRescue = pendingRestartAutoRescue;
+            selectedDebugMode = pendingRestartDebugMode;
             hasPendingShowMainMenu = false;
             RefreshLevelToggleVisuals();
+            RefreshDifficultyToggleVisuals();
+            RefreshAutoRescueVisuals();
+            RefreshDebugModeVisuals();
         }
 
         ShowMainMenu();
@@ -143,6 +170,9 @@ public class MainMenuPauseController : MonoBehaviour
         {
             pendingRestartMode = selectedMode;
             pendingRestartLevel = selectedLevel;
+            pendingRestartDifficulty = selectedDifficulty;
+            pendingRestartAutoRescue = selectedAutoRescue;
+            pendingRestartDebugMode = selectedDebugMode;
             hasPendingRestartMode = true;
             Time.timeScale = 1f;
             SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
@@ -159,6 +189,9 @@ public class MainMenuPauseController : MonoBehaviour
         hasPlayedAtLeastOnce = true;
         Time.timeScale = 1f;
         ApplySelectedLevel();
+        ApplySelectedDifficulty();
+        ApplySelectedAutoRescue();
+        ApplySelectedDebugMode();
         ApplySelectedControlMode();
 
         if (mainMenuPanel != null) mainMenuPanel.SetActive(false);
@@ -170,6 +203,9 @@ public class MainMenuPauseController : MonoBehaviour
         if (!gameStarted) return;
         pendingRestartMode = selectedMode;
         pendingRestartLevel = selectedLevel;
+        pendingRestartDifficulty = selectedDifficulty;
+        pendingRestartAutoRescue = selectedAutoRescue;
+        pendingRestartDebugMode = selectedDebugMode;
         hasPendingRestartMode = true;
     }
 
@@ -212,6 +248,9 @@ public class MainMenuPauseController : MonoBehaviour
     {
         pendingRestartMode = selectedMode;
         pendingRestartLevel = selectedLevel;
+        pendingRestartDifficulty = selectedDifficulty;
+        pendingRestartAutoRescue = selectedAutoRescue;
+        pendingRestartDebugMode = selectedDebugMode;
         hasPendingRestartMode = false;
         hasPendingShowMainMenu = true;
         Time.timeScale = 1f;
@@ -280,22 +319,36 @@ public class MainMenuPauseController : MonoBehaviour
 
     private Button level1Button;
     private Button level2Button;
+    private Button easyButton;
+    private Button normalButton;
+    private Button hardButton;
+    private Button autoRescueButton;
+    private Button debugModeButton;
 
     private void EnsureMainMenuButtons()
     {
-        Transform card = EnsureMenuCard(mainMenuPanel.transform, "MainMenuCard", new Vector2(540f, 640f));
+        Transform card = EnsureMenuCard(mainMenuPanel.transform, "MainMenuCard", new Vector2(540f, 820f));
         EnsureTitle(card, "MainTitle", "LOST BOY SCOUT", new Vector2(0f, 230f), 52);
         EnsureSubtitle(card, "MainSubtitle", "Adventure Survival", new Vector2(0f, 184f), 22, new Color(1f, 0.86f, 0.45f, 1f));
-        EnsureSectionLabel(card, "LevelLabel", "SELECT LEVEL", new Vector2(0f, 130f));
-        EnsureLevelToggleButtons(card, new Vector2(0f, 80f));
-        EnsureSectionLabel(card, "ModeLabel", "PLAY MODE", new Vector2(0f, 16f));
-        EnsureMainMenuButton(card, "PlayButton", "PLAY (AI)", new Vector2(0f, -40f), StartGameAI, new Color(0.18f, 0.6f, 0.32f, 0.97f));
-        EnsureMainMenuButton(card, "ManualPlayButton", "MANUAL PLAY", new Vector2(0f, -120f), StartGameManual, new Color(0.16f, 0.42f, 0.78f, 0.97f));
+        EnsureSectionLabel(card, "LevelLabel", "SELECT LEVEL", new Vector2(0f, 148f));
+        EnsureLevelToggleButtons(card, new Vector2(0f, 102f));
+        EnsureSectionLabel(card, "DifficultyLabel", "DIFFICULTY", new Vector2(0f, 52f));
+        EnsureDifficultyToggleButtons(card, new Vector2(0f, 6f));
+        EnsureSectionLabel(card, "AutoRescueLabel", "AUTO RESCUE", new Vector2(0f, -58f));
+        EnsureAutoRescueToggleButton(card, new Vector2(0f, -102f));
+        EnsureSectionLabel(card, "DebugModeLabel", "DEBUG PANEL", new Vector2(0f, -156f));
+        EnsureDebugModeToggleButton(card, new Vector2(0f, -200f));
+        EnsureSectionLabel(card, "ModeLabel", "PLAY MODE", new Vector2(0f, -254f));
+        EnsureMainMenuButton(card, "PlayButton", "PLAY (AI)", new Vector2(0f, -308f), StartGameAI, new Color(0.18f, 0.6f, 0.32f, 0.97f));
+        EnsureMainMenuButton(card, "ManualPlayButton", "MANUAL PLAY", new Vector2(0f, -382f), StartGameManual, new Color(0.16f, 0.42f, 0.78f, 0.97f));
         if (showQuitButton)
         {
-            EnsureMainMenuButton(card, "QuitButton", "QUIT", new Vector2(0f, -210f), QuitGame, new Color(0.55f, 0.18f, 0.2f, 0.97f));
+            EnsureMainMenuButton(card, "QuitButton", "QUIT", new Vector2(0f, -450f), QuitGame, new Color(0.55f, 0.18f, 0.2f, 0.97f));
         }
         RefreshLevelToggleVisuals();
+        RefreshDifficultyToggleVisuals();
+        RefreshAutoRescueVisuals();
+        RefreshDebugModeVisuals();
     }
 
     private static Transform EnsureMenuCard(Transform parent, string name, Vector2 size)
@@ -452,6 +505,27 @@ public class MainMenuPauseController : MonoBehaviour
         });
     }
 
+    private void EnsureDifficultyToggleButtons(Transform parent, Vector2 center)
+    {
+        easyButton = EnsureLevelButton(parent, "EasyButton", "EASY", new Vector2(center.x - 130f, center.y), () =>
+        {
+            selectedDifficulty = GameDifficulty.Easy;
+            RefreshDifficultyToggleVisuals();
+        });
+
+        normalButton = EnsureLevelButton(parent, "NormalButton", "NORMAL", new Vector2(center.x, center.y), () =>
+        {
+            selectedDifficulty = GameDifficulty.Normal;
+            RefreshDifficultyToggleVisuals();
+        });
+
+        hardButton = EnsureLevelButton(parent, "HardButton", "HARD", new Vector2(center.x + 130f, center.y), () =>
+        {
+            selectedDifficulty = GameDifficulty.Hard;
+            RefreshDifficultyToggleVisuals();
+        });
+    }
+
     private Button EnsureLevelButton(Transform parent, string name, string textValue, Vector2 pos, UnityEngine.Events.UnityAction action)
     {
         Transform existing = parent.Find(name);
@@ -495,6 +569,28 @@ public class MainMenuPauseController : MonoBehaviour
         return btn;
     }
 
+    private void EnsureAutoRescueToggleButton(Transform parent, Vector2 pos)
+    {
+        autoRescueButton = EnsureLevelButton(parent, "AutoRescueButton", "AUTO RESCUE: ON", pos, () =>
+        {
+            selectedAutoRescue = !selectedAutoRescue;
+            RefreshAutoRescueVisuals();
+        });
+        RectTransform rect = autoRescueButton.GetComponent<RectTransform>();
+        if (rect != null) rect.sizeDelta = new Vector2(360f, 56f);
+    }
+
+    private void EnsureDebugModeToggleButton(Transform parent, Vector2 pos)
+    {
+        debugModeButton = EnsureLevelButton(parent, "DebugModeButton", "DEBUG MODE: OFF", pos, () =>
+        {
+            selectedDebugMode = !selectedDebugMode;
+            RefreshDebugModeVisuals();
+        });
+        RectTransform rect = debugModeButton.GetComponent<RectTransform>();
+        if (rect != null) rect.sizeDelta = new Vector2(360f, 56f);
+    }
+
     private void RefreshLevelToggleVisuals()
     {
         Color active = new Color(0.95f, 0.55f, 0.12f, 1f);
@@ -510,6 +606,62 @@ public class MainMenuPauseController : MonoBehaviour
             Image img = level2Button.GetComponent<Image>();
             if (img != null) img.color = selectedLevel == GameLevel.Level2 ? active : inactive;
         }
+    }
+
+    private void RefreshDifficultyToggleVisuals()
+    {
+        Color active = new Color(0.95f, 0.55f, 0.12f, 1f);
+        Color inactive = new Color(0.18f, 0.32f, 0.55f, 0.9f);
+
+        if (easyButton != null)
+        {
+            Image img = easyButton.GetComponent<Image>();
+            if (img != null) img.color = selectedDifficulty == GameDifficulty.Easy ? active : inactive;
+        }
+        if (normalButton != null)
+        {
+            Image img = normalButton.GetComponent<Image>();
+            if (img != null) img.color = selectedDifficulty == GameDifficulty.Normal ? active : inactive;
+        }
+        if (hardButton != null)
+        {
+            Image img = hardButton.GetComponent<Image>();
+            if (img != null) img.color = selectedDifficulty == GameDifficulty.Hard ? active : inactive;
+        }
+    }
+
+    private void RefreshAutoRescueVisuals()
+    {
+        if (autoRescueButton == null) return;
+        Image img = autoRescueButton.GetComponent<Image>();
+        if (img != null)
+        {
+            img.color = selectedAutoRescue
+                ? new Color(0.18f, 0.52f, 0.26f, 0.95f)
+                : new Color(0.45f, 0.22f, 0.22f, 0.95f);
+        }
+
+        Transform textTr = autoRescueButton.transform.Find("Text");
+        if (textTr == null) return;
+        Text label = textTr.GetComponent<Text>();
+        if (label != null) label.text = selectedAutoRescue ? "AUTO RESCUE: ON" : "AUTO RESCUE: OFF";
+    }
+
+    private void RefreshDebugModeVisuals()
+    {
+        if (debugModeButton == null) return;
+        Image img = debugModeButton.GetComponent<Image>();
+        if (img != null)
+        {
+            img.color = selectedDebugMode
+                ? new Color(0.18f, 0.52f, 0.26f, 0.95f)
+                : new Color(0.45f, 0.22f, 0.22f, 0.95f);
+        }
+
+        Transform textTr = debugModeButton.transform.Find("Text");
+        if (textTr == null) return;
+        Text label = textTr.GetComponent<Text>();
+        if (label != null) label.text = selectedDebugMode ? "DEBUG MODE: ON" : "DEBUG MODE: OFF";
     }
 
     private void EnsurePauseMenuButtons()
@@ -642,6 +794,40 @@ public class MainMenuPauseController : MonoBehaviour
         {
             // Lion tag is optional until the user creates a lion object.
         }
+    }
+
+    private void ApplySelectedDifficulty()
+    {
+        float speedMultiplier = 1f;
+        switch (selectedDifficulty)
+        {
+            case GameDifficulty.Easy: speedMultiplier = 0.8f; break;
+            case GameDifficulty.Hard: speedMultiplier = 1.25f; break;
+            default: speedMultiplier = 1f; break;
+        }
+
+        WolfAI[] wolves = FindObjectsByType<WolfAI>(FindObjectsSortMode.None);
+        for (int i = 0; i < wolves.Length; i++)
+        {
+            if (wolves[i] != null) wolves[i].SetDifficultySpeedMultiplier(speedMultiplier);
+        }
+
+        LionAI[] lions = FindObjectsByType<LionAI>(FindObjectsSortMode.None);
+        for (int i = 0; i < lions.Length; i++)
+        {
+            if (lions[i] != null) lions[i].SetDifficultySpeedMultiplier(speedMultiplier);
+        }
+    }
+
+    private void ApplySelectedAutoRescue()
+    {
+        if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
+        if (gameManager != null) gameManager.SetAutoHelicopterRescueEnabled(selectedAutoRescue);
+    }
+
+    private void ApplySelectedDebugMode()
+    {
+        globalDebugModeEnabled = selectedDebugMode;
     }
 
     private bool IsRoundEndedInGameManager()

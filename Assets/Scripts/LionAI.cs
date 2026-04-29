@@ -77,6 +77,8 @@ public class LionAI : MonoBehaviour
     private State previousState = State.Patrol;
     private AudioSource chaseSfxSource;
     private float nextChaseSfxTime;
+    private float baseMoveSpeed;
+    private float difficultySpeedMultiplier = 1f;
 
     public string ActivePath => brainState != null ? brainState.ActivePath : "";
     public Vector2 CurrentFacing => brainState != null && brainState.Facing.sqrMagnitude > 0.0001f
@@ -102,6 +104,7 @@ public class LionAI : MonoBehaviour
 
         if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
         TryAutoAssignBoundsFromMap();
+        baseMoveSpeed = moveSpeed;
         homePosition = transform.position;
 
         WolfConfig cfg = new WolfConfig
@@ -114,7 +117,7 @@ public class LionAI : MonoBehaviour
             investigateDuration = investigateDuration,
             chasePatience = chasePatience,
             chaseGiveUpCooldown = chaseGiveUpCooldown,
-            moveSpeed = moveSpeed,
+            moveSpeed = baseMoveSpeed * difficultySpeedMultiplier,
             speedJitter = speedJitter,
             arriveDistance = arriveDistance,
             catchRange = catchRange,
@@ -133,6 +136,44 @@ public class LionAI : MonoBehaviour
 
         GameObject scout = GameObject.FindGameObjectWithTag("Player");
         if (scout != null) brain.SetPlayer(scout.transform);
+    }
+
+    public void SetDifficultySpeedMultiplier(float multiplier)
+    {
+        if (baseMoveSpeed <= 0f) baseMoveSpeed = moveSpeed;
+        difficultySpeedMultiplier = Mathf.Max(0.1f, multiplier);
+        float nextMoveSpeed = baseMoveSpeed * difficultySpeedMultiplier;
+        if (Mathf.Abs(moveSpeed - nextMoveSpeed) < 0.0001f) return;
+        moveSpeed = nextMoveSpeed;
+
+        if (brain != null)
+        {
+            WolfConfig cfg = new WolfConfig
+            {
+                detectionRange = detectionRange,
+                chaseRange = chaseRange,
+                visionAngle = visionAngle,
+                nightDetectionMult = nightDetectionMultiplier,
+                hearingRange = hearingRange,
+                investigateDuration = investigateDuration,
+                chasePatience = chasePatience,
+                chaseGiveUpCooldown = chaseGiveUpCooldown,
+                moveSpeed = moveSpeed,
+                speedJitter = speedJitter,
+                arriveDistance = arriveDistance,
+                catchRange = catchRange,
+                roamWaitTime = patrolWaitTime,
+                lastSeenBiasChance = lastSeenBiasChance,
+                lastSeenBiasRadius = lastSeenBiasRadius,
+                stuckRepickSeconds = stuckRepickSeconds,
+                minX = minX, maxX = maxX, minY = minY, maxY = maxY
+            };
+            brainState = new WolfBrainState();
+            brain = new WolfBrain(transform, cfg, brainState, CatchScout);
+            brain.SetGameManager(gameManager);
+            GameObject scout = GameObject.FindGameObjectWithTag("Player");
+            if (scout != null) brain.SetPlayer(scout.transform);
+        }
     }
 
     private void EnsureChaseSfxSource()
@@ -203,9 +244,16 @@ public class LionAI : MonoBehaviour
     private void CatchScout()
     {
         if (caughtScout) return;
-        caughtScout = true;
 
         if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
+        if (gameManager != null && (gameManager.win || gameManager.lose)) return;
+        if (gameManager != null && gameManager.IsHelicopterExtractionActive)
+        {
+            // During active extraction lock, ignore catch overlap so rescue can complete.
+            return;
+        }
+
+        caughtScout = true;
         if (gameManager != null) gameManager.LoseGame("Killed by Lion");
     }
 
@@ -235,7 +283,7 @@ public class LionAI : MonoBehaviour
                 if (sr.GetComponentInParent<Canvas>() != null) continue;
 
                 string n = sr.gameObject.name.ToLowerInvariant();
-                bool looksLikeMap = sr.tag == "MapBounds" || n.Contains("map") || n.Contains("jungle") || n.Contains("background");
+                bool looksLikeMap = n.Contains("mapbounds") || n.Contains("map_bounds") || n.Contains("worldbounds") || n.Contains("map") || n.Contains("jungle") || n.Contains("background");
                 if (!looksLikeMap) continue;
 
                 Bounds b = sr.bounds;

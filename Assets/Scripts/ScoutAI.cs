@@ -48,6 +48,7 @@ public class ScoutAI : MonoBehaviour
         EscapeDanger,
         GoToShelter,
         GoToExit,
+        HelicopterRescue,
         Win,
         Lose
     }
@@ -404,7 +405,9 @@ public class ScoutAI : MonoBehaviour
 
     private static bool HasMapBoundsTag(SpriteRenderer sr)
     {
-        return sr != null && sr.tag == "MapBounds";
+        if (sr == null || sr.gameObject == null) return false;
+        string n = sr.gameObject.name.ToLowerInvariant();
+        return n.Contains("mapbounds") || n.Contains("map_bounds") || n.Contains("worldbounds");
     }
 
     private void Update()
@@ -472,6 +475,7 @@ public class ScoutAI : MonoBehaviour
             case "EscapeDanger": return State.EscapeDanger;
             case "GoToShelter":  return State.GoToShelter;
             case "GoToExit":     return State.GoToExit;
+            case "HelicopterRescue": return State.HelicopterRescue;
             default:             return State.Idle;
         }
     }
@@ -542,6 +546,14 @@ public class ScoutAI : MonoBehaviour
 
     private void UpdateStats()
     {
+        if (gameManager != null && gameManager.IsHelicopterScoutSurvivalPause())
+        {
+            // Fairness: while helicopter extraction is pending/active, do not
+            // drain survival stats. This prevents unavoidable starvation during
+            // the rescue-hold phase in manual mode.
+            return;
+        }
+
         float hDrain = hungerDrain;
         float wDrain = waterDrain;
         float eDrain = energyDrain;
@@ -575,28 +587,41 @@ public class ScoutAI : MonoBehaviour
 
     /// <summary>
     /// Central lose entry-point. Guaranteed one-shot.
+    /// Must not set local "lost" presentation until <see cref="GameManager.LoseGame"/>
+    /// actually applies — otherwise <c>currentState == Lose</c> with no game-over UI.
     /// </summary>
     public void TriggerLose(string reason)
     {
         if (fatalHandled) return;
+        if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
+        if (gameManager == null)
+        {
+            Debug.LogWarning("ScoutAI.TriggerLose: no GameManager found, UI cannot be shown. Reason: " + reason);
+            return;
+        }
+
+        if (gameManager.win || gameManager.lose) return;
+
+        gameManager.LoseGame(reason);
+
+        if (!gameManager.lose) return;
+
         fatalHandled = true;
 
         currentState      = State.Lose;
         CurrentReason     = reason;
         CurrentTargetName = "-";
         DangerDetected    = false;
-
-        if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
-
-        if (gameManager != null) gameManager.LoseGame(reason);
-        else Debug.LogWarning("ScoutAI.TriggerLose: no GameManager found, UI cannot be shown. Reason: " + reason);
     }
 
-    public void DebugAIDecision(string category, string message, bool force = false)
+    public void DebugAIDecision(string category, string message, bool force = false, string btPathSoFar = null, string reasonOverride = null)
     {
         if (!enableAIDebugLogs) return;
         if (!force && Time.time < nextAIDebugLogTime) return;
         nextAIDebugLogTime = Time.time + Mathf.Max(0.05f, aiDebugLogInterval);
+
+        string path   = !string.IsNullOrEmpty(btPathSoFar) ? btPathSoFar : ActiveBTPath;
+        string reason = reasonOverride ?? CurrentReason;
 
         string line =
             "[ScoutAI][" + category + "] " + message +
@@ -604,8 +629,8 @@ public class ScoutAI : MonoBehaviour
             " hunger=" + hunger.ToString("F1") +
             " water=" + water.ToString("F1") +
             " energy=" + energy.ToString("F1") +
-            " reason='" + CurrentReason + "'" +
-            " path='" + ActiveBTPath + "'";
+            " reason='" + reason + "'" +
+            " path='" + path + "'";
         Debug.Log(line, this);
         if (enableAIDebugFileLog && aiFileLoggerReady)
         {

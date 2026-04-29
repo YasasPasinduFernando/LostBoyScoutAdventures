@@ -16,36 +16,60 @@ public class WeatherControlPanel : MonoBehaviour
     [SerializeField] private float panelPadding = 8f;
     [SerializeField] private float rowGap = 8f;
     [SerializeField] private float textFontSize = 16f;
+    [SerializeField] private bool respectMainMenuDebugMode = true;
 
     private Button exitButton;
     private Button nightButton;
     private Button rainButton;
+    private Button helicopterButton;
     private TextMeshProUGUI exitText;
     private TextMeshProUGUI nightText;
     private TextMeshProUGUI rainText;
+    private TextMeshProUGUI helicopterText;
+    private GameObject panelRoot;
 
     private void Start()
     {
         if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
-        if (scenarioController == null) scenarioController = FindFirstObjectByType<DemoScenarioController>();
-        if (scenarioController == null)
+        if (!respectMainMenuDebugMode || MainMenuPauseController.IsDebugModeEnabledGlobal())
         {
-            GameObject controllerObject = new GameObject("DemoScenarioController");
-            scenarioController = controllerObject.AddComponent<DemoScenarioController>();
+            EnsureScenarioController();
+            BuildPanel();
         }
-        BuildPanel();
     }
 
     private void Update()
     {
+        if (respectMainMenuDebugMode)
+        {
+            bool debugEnabled = MainMenuPauseController.IsDebugModeEnabledGlobal();
+            if (!debugEnabled)
+            {
+                if (panelRoot != null) panelRoot.SetActive(false);
+                return;
+            }
+        }
+
+        if (panelRoot == null)
+        {
+            EnsureScenarioController();
+            BuildPanel();
+        }
+        if (panelRoot != null && !panelRoot.activeSelf) panelRoot.SetActive(true);
+
         if (gameManager == null) return;
         if (nightText != null) nightText.text = gameManager.isNight ? "Day" : "Night";
         if (rainText != null) rainText.text = gameManager.isRaining ? "Stop Rain" : "Rain";
+        if (helicopterText != null) helicopterText.text = gameManager.win || gameManager.lose ? "Heli Done" : "Helicopter";
+        if (helicopterButton != null)
+            helicopterButton.interactable = !gameManager.win && !gameManager.lose;
         if (scenarioController != null && exitText != null) exitText.text = scenarioController.ExitVisibleNow ? "Hide Exit" : "Show Exit";
     }
 
     private void BuildPanel()
     {
+        if (panelRoot != null) return;
+
         Canvas canvas = GetComponentInParent<Canvas>();
         if (canvas == null)
         {
@@ -58,6 +82,7 @@ public class WeatherControlPanel : MonoBehaviour
 
         GameObject panel = new GameObject("Weather Control Panel");
         panel.transform.SetParent(canvas.transform, false);
+        panelRoot = panel;
 
         RectTransform rect = panel.AddComponent<RectTransform>();
         rect.anchorMin = new Vector2(1f, 1f);
@@ -80,6 +105,7 @@ public class WeatherControlPanel : MonoBehaviour
         nightButton = CreateButton(panel.transform, "Night Button", new Vector2(x0, y0), "Night", new Color(0.16f, 0.24f, 0.48f, 0.95f), out nightText);
         rainButton = CreateButton(panel.transform, "Rain Button", new Vector2(x1, y0), "Rain", new Color(0.1f, 0.42f, 0.62f, 0.95f), out rainText);
         Button clearButton = CreateButton(panel.transform, "Clear Button", new Vector2(x2, y0), "Clear", new Color(0.28f, 0.42f, 0.2f, 0.95f), out _);
+        helicopterButton = CreateButton(panel.transform, "Helicopter Button", new Vector2(x3, y0), "Helicopter", new Color(0.48f, 0.38f, 0.16f, 0.95f), out helicopterText);
         exitButton = CreateButton(panel.transform, "Exit Button", new Vector2(x0, y1), "Hide Exit", new Color(0.48f, 0.26f, 0.18f, 0.95f), out exitText);
         Button addFoodButton = CreateButton(panel.transform, "Add Food Button", new Vector2(x1, y1), "+ Food", new Color(0.62f, 0.48f, 0.16f, 0.95f), out _);
         Button addWaterButton = CreateButton(panel.transform, "Add Water Button", new Vector2(x2, y1), "+ Water", new Color(0.14f, 0.48f, 0.62f, 0.95f), out _);
@@ -90,6 +116,7 @@ public class WeatherControlPanel : MonoBehaviour
             nightButton.onClick.AddListener(gameManager.ToggleNight);
             rainButton.onClick.AddListener(gameManager.ToggleRain);
             clearButton.onClick.AddListener(gameManager.ClearWeather);
+            helicopterButton.onClick.AddListener(gameManager.TriggerHelicopterRescueNow);
         }
 
         if (scenarioController != null)
@@ -98,6 +125,16 @@ public class WeatherControlPanel : MonoBehaviour
             addFoodButton.onClick.AddListener(scenarioController.AddFood);
             addWaterButton.onClick.AddListener(scenarioController.AddWater);
             shuffleButton.onClick.AddListener(scenarioController.ShuffleResources);
+        }
+    }
+
+    private void EnsureScenarioController()
+    {
+        if (scenarioController == null) scenarioController = FindFirstObjectByType<DemoScenarioController>();
+        if (scenarioController == null)
+        {
+            GameObject controllerObject = new GameObject("DemoScenarioController");
+            scenarioController = controllerObject.AddComponent<DemoScenarioController>();
         }
     }
 

@@ -61,6 +61,18 @@ public class ScoutActionLabelView : MonoBehaviour
             return "Fleeing wolf";
         }
 
+        if (scout.currentState == ScoutAI.State.HelicopterRescue
+            || (gameManager != null && gameManager.IsHelicopterScoutSurvivalPause() && !scout.IsManualPlayerControl))
+        {
+            string r = scout.CurrentReason ?? string.Empty;
+            if (r.IndexOf("holding", System.StringComparison.OrdinalIgnoreCase) >= 0
+                || r.IndexOf("safe window", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                return "Waiting for rescue";
+            if (r.IndexOf("possible", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                return "Helicopter standby";
+            return "Helicopter pickup";
+        }
+
         string reason = scout.CurrentReason == null ? string.Empty : scout.CurrentReason.ToLowerInvariant();
         if (reason.Contains("remembered food")) return "Using food memory";
         if (reason.Contains("remembered water")) return "Using water memory";
@@ -88,6 +100,12 @@ public class ScoutActionLabelView : MonoBehaviour
         if (scout.DangerDetected || scout.currentState == ScoutAI.State.EscapeDanger)
         {
             return new Color(1f, 0.2f, 0.12f, 1f);
+        }
+
+        if (scout.currentState == ScoutAI.State.HelicopterRescue
+            || (gameManager != null && gameManager.IsHelicopterScoutSurvivalPause() && !scout.IsManualPlayerControl))
+        {
+            return new Color(0.55f, 0.92f, 1f, 1f);
         }
 
         string text = label.text;

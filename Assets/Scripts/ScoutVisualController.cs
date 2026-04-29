@@ -34,6 +34,9 @@ public class ScoutVisualController : MonoBehaviour
     [Tooltip("Scout holding an umbrella - shown when raining.")]
     [SerializeField] private Sprite umbrellaSprite;
 
+    [Tooltip("Shown when a predator (wolf/lion) is currently detected by ScoutAI.")]
+    [SerializeField] private Sprite dangerDetectedSprite;
+
     // ---------------------------------------------------------------
     // PRIORITY
     // ---------------------------------------------------------------
@@ -73,6 +76,7 @@ public class ScoutVisualController : MonoBehaviour
 
     private SpriteRenderer spriteRenderer;
     private GameManager    gameManager;
+    private ScoutAI        scoutAI;
     private Vector2        lastPosition;
     private Vector2        lastFacing = Vector2.right;
 
@@ -83,6 +87,7 @@ public class ScoutVisualController : MonoBehaviour
     private void Awake()
     {
         spriteRenderer = GetComponent<SpriteRenderer>();
+        scoutAI = GetComponent<ScoutAI>();
     }
 
     private void Start()
@@ -156,6 +161,18 @@ public class ScoutVisualController : MonoBehaviour
 
     private Sprite ChooseSprite(bool isNight, bool isRaining)
     {
+        // Predator alert has highest visual priority.
+        if (dangerDetectedSprite != null && scoutAI != null)
+        {
+            bool predatorDetected = scoutAI.currentState == ScoutAI.State.EscapeDanger;
+            if (!predatorDetected)
+            {
+                string reason = scoutAI.CurrentReason ?? string.Empty;
+                predatorDetected = reason.IndexOf("fleeing from wolf", System.StringComparison.OrdinalIgnoreCase) >= 0;
+            }
+            if (predatorDetected) return dangerDetectedSprite;
+        }
+
         // Both active -> configurable priority.
         if (isNight && isRaining)
         {
