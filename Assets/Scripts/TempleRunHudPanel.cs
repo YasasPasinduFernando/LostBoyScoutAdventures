@@ -115,9 +115,10 @@ public class TempleRunHudPanel : MonoBehaviour
         sliderRect.anchorMin = new Vector2(0f, 1f);
         sliderRect.anchorMax = new Vector2(0f, 1f);
         sliderRect.pivot = new Vector2(0f, 1f);
-        float labelWidth = 52f;
-        float barWidth = Mathf.Max(90f, panelSize.x - sidePadding * 2f - labelWidth);
-        sliderRect.anchoredPosition = new Vector2(sidePadding + labelWidth, -y);
+        float labelWidth = 70f;
+        float labelGap = 6f;
+        float barWidth = Mathf.Max(90f, panelSize.x - sidePadding * 2f - labelWidth - labelGap);
+        sliderRect.anchoredPosition = new Vector2(sidePadding + labelWidth + labelGap, -y);
         sliderRect.sizeDelta = new Vector2(barWidth, 14f);
 
         Image bg = slider.targetGraphic as Image;
@@ -147,14 +148,17 @@ public class TempleRunHudPanel : MonoBehaviour
         rect.anchorMax = new Vector2(0f, 1f);
         rect.pivot = new Vector2(0f, 1f);
         rect.anchoredPosition = new Vector2(sidePadding, -y - 2f);
-        rect.sizeDelta = new Vector2(48f, 16f);
+        rect.sizeDelta = new Vector2(70f, 18f);
 
         TextMeshProUGUI text = labelObject.GetComponent<TextMeshProUGUI>();
         if (text == null) text = labelObject.AddComponent<TextMeshProUGUI>();
         text.text = label;
         text.fontSize = statLabelFontSize;
-        text.alignment = TextAlignmentOptions.Left;
+        text.alignment = TextAlignmentOptions.MidlineLeft;
         text.color = color;
+        text.enableWordWrapping = false;
+        text.overflowMode = TextOverflowModes.Overflow;
+        text.enableAutoSizing = false;
     }
 
     private void EnsureAccent(Transform parent)

@@ -150,6 +150,46 @@ public class GameManager : MonoBehaviour
     [Tooltip("Soft red used for the LOSE message.")]
     [SerializeField] private Color loseColor = new Color(1f, 0.3f, 0.3f);
 
+    [Header("Lose SFX (optional)")]
+    [Tooltip("AudioSource used to play lose/win one-shot sounds. If empty, one is auto-created on GameManager.")]
+    [SerializeField] private AudioSource loseSfxSource;
+    [Tooltip("Plays when lose reason contains 'Killed by Wolf'.")]
+    [SerializeField] private AudioClip wolfLoseClip;
+    [Tooltip("Plays when lose reason contains 'Killed by Lion'.")]
+    [SerializeField] private AudioClip lionLoseClip;
+    [Tooltip("Fallback lose sound when reason doesn't match Wolf/Lion.")]
+    [SerializeField] private AudioClip genericLoseClip;
+
+    [Header("Win SFX (optional)")]
+    [Tooltip("Generic win sound (e.g. fanfare). Plays on any win unless a more specific clip below matches.")]
+    [SerializeField] private AudioClip winClip;
+    [Tooltip("Optional: plays only when win reason contains 'helicopter' / 'rescue'.")]
+    [SerializeField] private AudioClip rescueWinClip;
+    [Tooltip("Optional: plays only when win reason contains 'exit'.")]
+    [SerializeField] private AudioClip exitWinClip;
+    [SerializeField, Range(0f, 1f)] private float winVolume = 1f;
+
+    [Header("Ambient SFX (optional)")]
+    [Tooltip("Looping ambient sound played while it is raining (e.g. rainfall.wav).")]
+    [SerializeField] private AudioClip rainAmbientClip;
+    [SerializeField, Range(0f, 1f)] private float rainAmbientVolume = 0.6f;
+    [Tooltip("Looping ambient sound played while it is night (e.g. crickets.wav).")]
+    [SerializeField] private AudioClip nightAmbientClip;
+    [SerializeField, Range(0f, 1f)] private float nightAmbientVolume = 0.5f;
+    [Tooltip("Seconds for ambient tracks to fade in / out instead of cutting hard.")]
+    [SerializeField, Range(0f, 5f)] private float ambientFadeDuration = 1f;
+
+    [Header("Pickup SFX (optional)")]
+    [Tooltip("One-shot SFX played when the scout picks up a food item.")]
+    [SerializeField] private AudioClip foodPickupClip;
+    [Tooltip("One-shot SFX played when the scout picks up a water item.")]
+    [SerializeField] private AudioClip waterPickupClip;
+    [SerializeField, Range(0f, 1f)] private float pickupVolume = 0.9f;
+
+    private AudioSource rainAmbientSource;
+    private AudioSource nightAmbientSource;
+    private AudioSource pickupSfxSource;
+
     private Material rainOverlayRuntimeMaterial;
     private static readonly int TintId = Shader.PropertyToID("_Tint");
     private static readonly int AlphaId = Shader.PropertyToID("_Alpha");
@@ -216,6 +256,10 @@ public class GameManager : MonoBehaviour
         SetupSlider(hungerSlider);
         SetupSlider(waterSlider);
         SetupSlider(energySlider);
+        EnsureLoseSfxSource();
+        EnsureAmbientSources();
+        EnsurePickupSfxSource();
+        ApplyAmbientStateImmediate();
     }
 
     private float Jitter(float value)
@@ -527,6 +571,7 @@ public class GameManager : MonoBehaviour
         if (win || lose) return;
         win = true;
         Debug.Log("WIN: " + reason);
+        PlayWinSoundForReason(reason);
         ShowWin(reason);
     }
 
@@ -538,6 +583,7 @@ public class GameManager : MonoBehaviour
         if (win || lose) return;
         lose = true;
         Debug.Log("LOSE: " + reason);
+        PlayLoseSoundForReason(reason);
         ShowLose(reason);
     }
 
@@ -978,6 +1024,111 @@ public class GameManager : MonoBehaviour
             bool rescueReady = survivalTimer >= rescueUnlockTime && !win && !lose;
             helicopterIndicator.SetActive(rescueReady);
         }
+
+        UpdateAmbientFade();
+    }
+
+    private void EnsurePickupSfxSource()
+    {
+        if (pickupSfxSource != null) return;
+        pickupSfxSource = gameObject.AddComponent<AudioSource>();
+        pickupSfxSource.playOnAwake = false;
+        pickupSfxSource.loop = false;
+        pickupSfxSource.spatialBlend = 0f;
+    }
+
+    /// <summary>
+    /// Plays a one-shot pickup SFX. Called by ItemPickup when the scout
+    /// collects food or water. Safe to call before/after the pickup is
+    /// destroyed because the AudioSource lives on the GameManager.
+    /// </summary>
+    public void PlayPickupSfx(bool isWater)
+    {
+        EnsurePickupSfxSource();
+        if (pickupSfxSource == null) return;
+
+        AudioClip clip = isWater ? waterPickupClip : foodPickupClip;
+        if (clip == null) return;
+
+        pickupSfxSource.PlayOneShot(clip, pickupVolume);
+    }
+
+    private void EnsureAmbientSources()
+    {
+        if (rainAmbientSource == null)
+        {
+            rainAmbientSource = gameObject.AddComponent<AudioSource>();
+            rainAmbientSource.playOnAwake = false;
+            rainAmbientSource.loop = true;
+            rainAmbientSource.spatialBlend = 0f;
+            rainAmbientSource.volume = 0f;
+        }
+
+        if (nightAmbientSource == null)
+        {
+            nightAmbientSource = gameObject.AddComponent<AudioSource>();
+            nightAmbientSource.playOnAwake = false;
+            nightAmbientSource.loop = true;
+            nightAmbientSource.spatialBlend = 0f;
+            nightAmbientSource.volume = 0f;
+        }
+    }
+
+    private void ApplyAmbientStateImmediate()
+    {
+        EnsureAmbientSources();
+        if (rainAmbientSource != null && rainAmbientClip != null)
+        {
+            rainAmbientSource.clip = rainAmbientClip;
+            if (isRaining)
+            {
+                rainAmbientSource.volume = rainAmbientVolume;
+                if (!rainAmbientSource.isPlaying) rainAmbientSource.Play();
+            }
+        }
+        if (nightAmbientSource != null && nightAmbientClip != null)
+        {
+            nightAmbientSource.clip = nightAmbientClip;
+            if (isNight)
+            {
+                nightAmbientSource.volume = nightAmbientVolume;
+                if (!nightAmbientSource.isPlaying) nightAmbientSource.Play();
+            }
+        }
+    }
+
+    private void UpdateAmbientFade()
+    {
+        if (rainAmbientSource != null)
+        {
+            ApplyAmbientFade(rainAmbientSource, rainAmbientClip, isRaining && !lose, rainAmbientVolume);
+        }
+        if (nightAmbientSource != null)
+        {
+            ApplyAmbientFade(nightAmbientSource, nightAmbientClip, isNight && !lose, nightAmbientVolume);
+        }
+    }
+
+    private void ApplyAmbientFade(AudioSource source, AudioClip clip, bool shouldPlay, float targetVolume)
+    {
+        if (source == null || clip == null) return;
+        if (source.clip != clip) source.clip = clip;
+
+        float desired = shouldPlay ? targetVolume : 0f;
+        float fadeRate = ambientFadeDuration <= 0.001f
+            ? Mathf.Infinity
+            : (1f / ambientFadeDuration);
+
+        source.volume = Mathf.MoveTowards(source.volume, desired, fadeRate * Time.unscaledDeltaTime);
+
+        if (shouldPlay && !source.isPlaying)
+        {
+            source.Play();
+        }
+        else if (!shouldPlay && source.isPlaying && source.volume <= 0.0001f)
+        {
+            source.Stop();
+        }
     }
 
     private void ConfigureOverlayAsNonBlocking(GameObject overlay)
@@ -995,6 +1146,63 @@ public class GameManager : MonoBehaviour
         {
             canvasGroups[i].blocksRaycasts = false;
             canvasGroups[i].interactable = false;
+        }
+    }
+
+    private void EnsureLoseSfxSource()
+    {
+        if (loseSfxSource != null) return;
+        loseSfxSource = GetComponent<AudioSource>();
+        if (loseSfxSource == null)
+        {
+            loseSfxSource = gameObject.AddComponent<AudioSource>();
+        }
+
+        loseSfxSource.playOnAwake = false;
+        loseSfxSource.loop = false;
+    }
+
+    private void PlayLoseSoundForReason(string reason)
+    {
+        EnsureLoseSfxSource();
+        if (loseSfxSource == null) return;
+
+        AudioClip chosen = genericLoseClip;
+        string r = string.IsNullOrEmpty(reason) ? string.Empty : reason.ToLowerInvariant();
+        if (r.Contains("wolf") && wolfLoseClip != null)
+        {
+            chosen = wolfLoseClip;
+        }
+        else if (r.Contains("lion") && lionLoseClip != null)
+        {
+            chosen = lionLoseClip;
+        }
+
+        if (chosen != null)
+        {
+            loseSfxSource.PlayOneShot(chosen);
+        }
+    }
+
+    private void PlayWinSoundForReason(string reason)
+    {
+        EnsureLoseSfxSource();
+        if (loseSfxSource == null) return;
+
+        AudioClip chosen = winClip;
+        string r = string.IsNullOrEmpty(reason) ? string.Empty : reason.ToLowerInvariant();
+        if ((r.Contains("helicopter") || r.Contains("rescue")) && rescueWinClip != null)
+        {
+            chosen = rescueWinClip;
+        }
+        else if (r.Contains("exit") && exitWinClip != null)
+        {
+            chosen = exitWinClip;
+        }
+
+        if (chosen != null)
+        {
+            loseSfxSource.PlayOneShot(chosen, winVolume);
         }
     }
 }
