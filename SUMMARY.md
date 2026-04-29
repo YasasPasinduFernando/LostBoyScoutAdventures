@@ -821,3 +821,147 @@ always a running build to fall back to:
 3. **Scout.** `ScoutBrain.cs` + `ScoutAI.cs` facade. Full BT game.
 4. **Polish.** Debug-panel active-node line + this document.
 
+---
+
+# Demo polish, menus, manual play and second predator (2026-04-28)
+
+After the Behaviour-Tree rebuild stabilised the AI, the project entered a
+final demo-polish phase. The goal was to make the scene presentable for
+viva: a real **main menu**, a **pause menu**, a styled **game-over
+screen**, an optional **manual play** mode the examiner can drive, a
+second predator (**Lion**) for a harder Level 2, and a layer of
+visualisations (vision cones, action labels, weather, day/night) so
+every AI decision can be read straight from the screen.
+
+## New scripts (gameplay & control)
+
+| Script | Purpose |
+|--------|---------|
+| `MainMenuPauseController.cs` | Auto-builds a styled main menu (PLAY AI / MANUAL PLAY / LEVEL 1 / LEVEL 2 / QUIT) and a pause menu (RESUME / MAIN MENU / QUIT). Handles `Esc`/`P` toggle on both Legacy and New Input Systems, persists the selected mode/level across scene reloads via static fields, and exposes `PrepareRestartInCurrentMode` and `GoToMainMenuFromGameOver` so the game-over UI can route through it cleanly. |
+| `DemoScenarioController.cs` | Demo-friendly scenario manager. Spawns and shuffles food/water pickups with an actor-aware spread score, strictly places `Shelter` and `Exit` at opposite map corners, derives `resourceBounds` from the actual `mapRenderer`, and (only in Manual mode) auto-refills food/water when their counts fall below configurable minimums. |
+| `LionAI.cs` | Second predator. Built as a parallel of `WolfAI` so all wolf-tuned values translate 1:1, but tagged `Lion` and reports `"Killed by Lion"` on catch. Exposes `CurrentFacing`, `VisionAngle`, `DetectionRange`, `CurrentVisionRange` for its visual companions. |
+
+## New scripts (visualisations & HUD)
+
+| Script | Purpose |
+|--------|---------|
+| `ScoutVisionConeView.cs` / `WolfVisionConeView.cs` / `LionVisionConeView.cs` | Render coloured vision cones in Game view (not just Gizmos) so the examiner can literally see what each agent perceives. The Wolf and Lion cones use distinct palettes and the chase state blinks at slightly different rates. |
+| `ScoutActionLabelView.cs` / `WolfActionLabelView.cs` / `LionActionLabelView.cs` | Floating world-space labels that read out the active behaviour (e.g. "Searching food", "Stalking", "Hunting scout"). The Scout label overrides everything with `Escaped!!!` (green) on win and `Defeated` (red) on lose. |
+| `TempleRunHudPanel.cs` | A clean centre/top HUD that mirrors the survival stats and current state in a Temple-Run-style readout. |
+| `AIKnowledgeLegendPanel.cs` | A side legend that explains what every overlay colour, label and cone state means — a one-page key for the viva session. |
+| `ScoutDiscoveryPresenter.cs` | Surfaces a one-line "discovered" message whenever the scout newly perceives a resource/threat, making learning visible without reading the debug panel. |
+
+## New scripts (environment & weather)
+
+| Script | Purpose |
+|--------|---------|
+| `NightMapVisualController.cs` | Tints the world (and crops the scout's vision cone) when `GameManager.isNight` flips. Replaces ad-hoc `Camera.backgroundColor` tinting with a controlled overlay. |
+| `RainEffectView.cs` | Drives a rain particle overlay and softens the visuals while `GameManager.isRaining`. |
+| `EnvironmentAnnouncementOverlay.cs` | Shows a banner ("Night falls", "It starts to rain", "Helicopter incoming") whenever the environment changes state, so the audience doesn't miss subtle effects. |
+| `WeatherControlPanel.cs` | Tiny in-game panel that lets the examiner force Rain/Night on or off mid-run for the demo. |
+
+## New shaders
+
+| Shader | Purpose |
+|--------|---------|
+| `Assets/Shaders/GlassRainOverlay.shader` | Glass-with-rain post-effect overlay used by `RainEffectView` for the storm look. |
+| `Assets/Shaders/GrayscaleSprite.shader` | Sprite shader used to fade non-essential props during night/rain so the player and threats stay readable. |
+
+## Updated scripts
+
+### `GameManager.cs`
+
+- Holds `mainMenuPanel`, `pauseMenuPanel`, and a `gameOverRedOverlay` reference.
+- `Start()` boots into `ShowMainMenu()` (with a safe fallback to `StartGame()` if no menu is present in the scene), so the game no longer freezes when launched without UI wiring.
+- `Update()` listens for `Esc`/`P` to toggle pause/resume once a round has started, with `#if ENABLE_LEGACY_INPUT_MANAGER` / `#if ENABLE_INPUT_SYSTEM` branches for build robustness.
+- `RestartGame()` now coordinates with `MainMenuPauseController.PrepareRestartInCurrentMode()` so the player keeps their chosen mode/level after a scene reload.
+- `GoToMainMenu()` is a new public entry point used by the game-over UI; it delegates to `MainMenuPauseController.GoToMainMenuFromGameOver()` (which reloads the scene cleanly and then surfaces the main menu, preserving the last mode/level selection).
+- `EnsureGameOverPanelExists()` programmatically rebuilds the game-over card every time it is shown: a normalised `RectTransform` size, an `Outline`, a `GAME OVER` title, an italic reason line, a styled `RESTART` button, and a new slate-grey `MAIN MENU` button. The legacy `resultText` is hidden to avoid duplication.
+- `ShowGameOverPanel()` adds a dedicated `Canvas` + `GraphicRaycaster` to the panel and bumps `sortingOrder` to 5000 so the card always renders **above the red overlay**, fixing the "card behind filter" regression.
+- `EnsureGameOverRedOverlayExists()` now auto-creates the red filter image if none has been assigned in the Inspector.
+
+### `ScoutAI.cs`
+
+- New `manualPlayerControl` flag and `IsManualPlayerControl` property.
+- `Update()` short-circuits the AI brain's `Tick` when manual control is active and routes to `HandleManualPlayerMovement()` instead.
+- `HandleManualPlayerMovement()` reads WASD / arrow input, applies the same speed multipliers as the AI (rain, night, fatigue), and clamps to world bounds via `SteeringAgent`.
+- `ReadMovementInput()` is a unified input reader that compiles against either Legacy Input or the New Input System.
+- `SetManualPlayerControl(bool)` toggles the mode and updates the scout's reasoning string so the debug panel and action label reflect the change immediately.
+
+### `ScoutBrain.cs`
+
+- `NearestSensedWolf()` now considers **both** `Wolf`-tagged and `Lion`-tagged threats and returns the closer of the two. The whole danger / flee / critical-flee chain therefore handles Level 2 (Wolf + Lion) without any other code change.
+
+### `MainScene.unity`
+
+- Wired up the new menu panels, the red overlay, the action labels and vision-cone views, the HUD, and the demo scenario controller. All survive a scene reload because the controllers re-create missing UI on `Start()`.
+
+## Game flow (after the update)
+
+```
+Launch
+  ▼
+Main Menu  ─────────────────────────────────────────────┐
+  ├─ PLAY (AI)        ─► AI scout, level applied        │
+  ├─ MANUAL PLAY      ─► WASD/arrow scout, level applied│
+  ├─ LEVEL 1 / LEVEL 2 (toggle)                         │
+  └─ QUIT                                               │
+                      │                                 │
+                      ▼                                 │
+              Round running                             │
+   Esc/P ──► Pause Menu (Resume / Main Menu / Quit) ────┘
+                      │
+                      ▼
+              Win / Lose triggered
+                      │
+                      ▼
+              Game-Over card (above red overlay)
+                      ├─ RESTART     ─► reload scene, same mode/level
+                      └─ MAIN MENU   ─► reload scene, show main menu,
+                                        remember last mode/level
+```
+
+Persistence across scene reloads is implemented with three `static`
+fields on `MainMenuPauseController`: `pendingRestartMode`,
+`pendingRestartLevel`, and the new `hasPendingShowMainMenu`. `Start()`
+inspects them in priority order — pending restart first, otherwise
+pending main menu, otherwise show the main menu fresh.
+
+## Resource placement improvements (`DemoScenarioController`)
+
+- `GetRandomResourcePosition()` now runs `randomPositionAttempts` candidate samples and falls back to `GetBestSpreadFallbackPoint()` which scores each candidate on distance from the scout, both predators, and other live pickups. Result: no more clusters of food on top of the scout's spawn or under the wolf's nose.
+- `PlaceCornerObjects()` is strict — `Shelter` and `Exit` are placed at opposing corners derived from `mapRenderer.bounds`. There is no random fallback inside the play area; if a manual scene shuffle is requested, those two objects always snap back to corners.
+- `MaintainMinimumPickups()` (manual mode only, gated by `autoRefillInManualMode` and a configurable `refillCheckInterval`) tops up food and water whenever their counts drop below `minFoodPickups` / `minWaterPickups`, capping the work done per check at `maxAddsPerCheck` so big shortages still feel paced.
+
+## Demo / viva talking points unlocked by this section
+
+| Talking point | Where to point |
+|---------------|----------------|
+| "Two play modes" | Main menu PLAY AI vs MANUAL PLAY buttons; same scout, same brain, same stats — only `manualPlayerControl` flips. |
+| "Two levels of difficulty" | LEVEL 1 (Wolf only) vs LEVEL 2 (Wolf + Lion). Same brain code, the brain just sees both threat tags. |
+| "Pre-emption is real" | Switch to MANUAL, walk near a Lion in Level 2 — the Scout's flee logic activates the same on-screen warnings whether the player is driving or the AI is. |
+| "Demo never softlocks" | Manual mode auto-refills food/water under 3, and the scenario controller respawns shuffled resources away from clusters. |
+| "Game over is readable" | Red overlay + high-`sortingOrder` card + `RESTART` and `MAIN MENU` buttons; both routes reload cleanly. |
+
+## Repository hygiene fix (also 2026-04-28)
+
+`.gitignore` had been re-saved partially as UTF-16 LE, which inserted
+`NUL` bytes in the middle of pattern lines. Git ended up parsing one of
+those broken lines as the pattern `*`, and as a result every newly
+authored asset and script was being silently ignored — including
+`MainMenuPauseController.cs`, `DemoScenarioController.cs`, `LionAI.cs`,
+the new vision-cone / label views, the HUD scripts, the shaders and the
+sprites listed above.
+
+The fix:
+
+- Rewrote `.gitignore` as proper UTF-8 (no BOM) with LF line endings.
+- Restored the original Unity ignore rules.
+- Added explicit ignores for `/Assets/_Recovery/` and `/AI_DebugLogs/`,
+  which are auto-generated and were previously blocked only by the
+  catch-all bug.
+
+After the fix, all the new scripts/sprites/shaders described in this
+section were committed in a single follow-up commit — they had been
+present in the working copy for several sessions but had never reached
+the repository.
