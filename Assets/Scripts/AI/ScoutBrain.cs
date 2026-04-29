@@ -468,11 +468,31 @@ namespace LostBoyScout.AI
             dist = Mathf.Infinity;
             if (perception == null) return null;
 
-            Transform w = perception.FindNearestSensedWithTag("Wolf");
-            if (w == null) return null;
+            Transform wolf = perception.FindNearestSensedWithTag("Wolf");
+            Transform lion = perception.FindNearestSensedWithTag("Lion");
 
-            dist = Vector2.Distance(selfTr.position, w.position);
-            return w;
+            if (wolf == null && lion == null) return null;
+            if (wolf == null)
+            {
+                dist = Vector2.Distance(selfTr.position, lion.position);
+                return lion;
+            }
+            if (lion == null)
+            {
+                dist = Vector2.Distance(selfTr.position, wolf.position);
+                return wolf;
+            }
+
+            float wolfDist = Vector2.Distance(selfTr.position, wolf.position);
+            float lionDist = Vector2.Distance(selfTr.position, lion.position);
+            if (wolfDist <= lionDist)
+            {
+                dist = wolfDist;
+                return wolf;
+            }
+
+            dist = lionDist;
+            return lion;
         }
 
         private bool CondExitInRange()

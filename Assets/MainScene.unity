@@ -553,11 +553,18 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::DemoScenarioController
   scoutMemory: {fileID: 1256195717}
+  scoutAI: {fileID: 0}
   scout: {fileID: 1256195711}
   wolf: {fileID: 2025970455}
   minSpacingFromActors: 2.5
   minSpacingBetweenResources: 1.2
   cornerInset: 0.8
+  randomPositionAttempts: 80
+  autoRefillInManualMode: 1
+  minFoodPickups: 3
+  minWaterPickups: 3
+  refillCheckInterval: 1
+  maxAddsPerCheck: 6
 --- !u!4 &188166228
 Transform:
   m_ObjectHideFlags: 0
@@ -8273,6 +8280,60 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: -90, y: 0, z: -15}
+--- !u!1 &1353356121
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1353356123}
+  - component: {fileID: 1353356122}
+  m_Layer: 0
+  m_Name: MenuManager
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &1353356122
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1353356121}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ae5586ab1c02d9f488571dba895e6138, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::MainMenuPauseController
+  mainMenuPanel: {fileID: 0}
+  pauseMenuPanel: {fileID: 0}
+  mainMenuOverlayColor: {r: 0, g: 0, b: 0, a: 0.45}
+  mainMenuOverlaySprite: {fileID: 0}
+  preserveSpriteAspect: 1
+  pauseMenuOverlayColor: {r: 0, g: 0, b: 0, a: 0.6}
+  pauseMenuOverlaySprite: {fileID: 0}
+  pauseWithEscape: 1
+  showQuitButton: 1
+  pauseFallbackKey: 112
+--- !u!4 &1353356123
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1353356121}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &1361740743
 GameObject:
   m_ObjectHideFlags: 0
@@ -9671,7 +9732,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::WolfActionLabelView
   worldOffset: {x: 0, y: 1.35, z: 0}
-  fontSize: 2
+  fontSize: 40
   sortingOrder: 110
 --- !u!114 &2025970461
 MonoBehaviour:
@@ -9721,7 +9782,7 @@ Transform:
   m_GameObject: {fileID: 2081978583}
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
-  m_LocalPosition: {x: 5, y: -3, z: 0}
+  m_LocalPosition: {x: 7, y: 9, z: 0}
   m_LocalScale: {x: 0.5, y: 0.5, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -9943,6 +10004,7 @@ MonoBehaviour:
   rainEffect: {fileID: 0}
   nightOverlay: {fileID: 700805400}
   rainOverlay: {fileID: 1237436980}
+  gameOverRedOverlay: {fileID: 0}
   useGlassRainOverlay: 1
   rainGlassTint: {r: 0.88, g: 0.92, b: 0.97, a: 1}
   rainGlassAlpha: 0.22
@@ -9986,3 +10048,4 @@ SceneRoots:
   - {fileID: 2018179297}
   - {fileID: 188166228}
   - {fileID: 170943296}
+  - {fileID: 1353356123}
