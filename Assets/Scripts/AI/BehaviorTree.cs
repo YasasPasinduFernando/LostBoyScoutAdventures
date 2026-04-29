@@ -279,5 +279,12 @@ namespace LostBoyScout.AI
             LastActivePath = ctx.PathBuilder.ToString();
             return LastStatus;
         }
+
+        /// <summary>
+        /// BT path accumulated so far during the current <see cref="Tick"/> call.
+        /// Use for debug logs inside action bodies; <see cref="LastActivePath"/> is only
+        /// finalized after <see cref="Tick"/> returns.
+        /// </summary>
+        public string TickPathSoFar => ctx.PathBuilder.ToString();
     }
 }

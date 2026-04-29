@@ -9,6 +9,8 @@ TagManager:
   - Water
   - Shelter
   - Exit
+  - Lion
+  - 'Helicopter '
   layers:
   - Default
   - TransparentFX

@@ -237,7 +237,7 @@ public class DemoScenarioController : MonoBehaviour
 
                 string n = sr.gameObject.name.ToLowerInvariant();
                 bool looksLikeMap =
-                    sr.CompareTag("MapBounds") ||
+                    IsLikelyMapBoundsObject(sr.gameObject) ||
                     n.Contains("map") ||
                     n.Contains("jungle") ||
                     n.Contains("background") ||
@@ -405,6 +405,13 @@ public class DemoScenarioController : MonoBehaviour
         if (scout != null && Vector2.Distance(pos, scout.position) < minSpacingFromActors) return false;
         if (wolf != null && Vector2.Distance(pos, wolf.position) < minSpacingFromActors) return false;
         return true;
+    }
+
+    private static bool IsLikelyMapBoundsObject(GameObject obj)
+    {
+        if (obj == null) return false;
+        string n = obj.name.ToLowerInvariant();
+        return n.Contains("mapbounds") || n.Contains("map_bounds") || n.Contains("worldbounds");
     }
 
     private bool IsFarEnoughFromUsed(Vector2 pos, List<Vector2> used)

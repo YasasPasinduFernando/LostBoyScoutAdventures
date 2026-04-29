@@ -120,6 +120,8 @@ public class WolfAI : MonoBehaviour
     private State          previousState = State.Patrol;
     private AudioSource    chaseSfxSource;
     private float          nextChaseSfxTime;
+    private float          baseMoveSpeed;
+    private float          difficultySpeedMultiplier = 1f;
 
     // Kept for gizmo compatibility - populated from brainState each frame.
     private Vector2 homePosition;
@@ -152,6 +154,7 @@ public class WolfAI : MonoBehaviour
 
         if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
         TryAutoAssignBoundsFromMap();
+        baseMoveSpeed = moveSpeed;
 
         homePosition = transform.position;
 
@@ -165,7 +168,7 @@ public class WolfAI : MonoBehaviour
             investigateDuration = investigateDuration,
             chasePatience       = chasePatience,
             chaseGiveUpCooldown = chaseGiveUpCooldown,
-            moveSpeed          = moveSpeed,
+            moveSpeed          = baseMoveSpeed * difficultySpeedMultiplier,
             speedJitter        = speedJitter,
             arriveDistance     = arriveDistance,
             catchRange         = catchRange,
@@ -184,6 +187,44 @@ public class WolfAI : MonoBehaviour
 
         GameObject scout = GameObject.FindGameObjectWithTag("Player");
         if (scout != null) brain.SetPlayer(scout.transform);
+    }
+
+    public void SetDifficultySpeedMultiplier(float multiplier)
+    {
+        if (baseMoveSpeed <= 0f) baseMoveSpeed = moveSpeed;
+        difficultySpeedMultiplier = Mathf.Max(0.1f, multiplier);
+        float nextMoveSpeed = baseMoveSpeed * difficultySpeedMultiplier;
+        if (Mathf.Abs(moveSpeed - nextMoveSpeed) < 0.0001f) return;
+        moveSpeed = nextMoveSpeed;
+
+        if (brain != null)
+        {
+            WolfConfig cfg = new WolfConfig
+            {
+                detectionRange     = detectionRange,
+                chaseRange         = chaseRange,
+                visionAngle        = visionAngle,
+                nightDetectionMult = nightDetectionMultiplier,
+                hearingRange       = hearingRange,
+                investigateDuration = investigateDuration,
+                chasePatience       = chasePatience,
+                chaseGiveUpCooldown = chaseGiveUpCooldown,
+                moveSpeed          = moveSpeed,
+                speedJitter        = speedJitter,
+                arriveDistance     = arriveDistance,
+                catchRange         = catchRange,
+                roamWaitTime       = patrolWaitTime,
+                lastSeenBiasChance = lastSeenBiasChance,
+                lastSeenBiasRadius = lastSeenBiasRadius,
+                stuckRepickSeconds = stuckRepickSeconds,
+                minX = minX, maxX = maxX, minY = minY, maxY = maxY
+            };
+            brainState = new WolfBrainState();
+            brain = new WolfBrain(transform, cfg, brainState, CatchScout);
+            brain.SetGameManager(gameManager);
+            GameObject scout = GameObject.FindGameObjectWithTag("Player");
+            if (scout != null) brain.SetPlayer(scout.transform);
+        }
     }
 
     private void EnsureChaseSfxSource()
@@ -250,7 +291,9 @@ public class WolfAI : MonoBehaviour
 
     private static bool HasMapBoundsTag(SpriteRenderer sr)
     {
-        return sr != null && sr.tag == "MapBounds";
+        if (sr == null || sr.gameObject == null) return false;
+        string n = sr.gameObject.name.ToLowerInvariant();
+        return n.Contains("mapbounds") || n.Contains("map_bounds") || n.Contains("worldbounds");
     }
 
     private void Update()
@@ -326,9 +369,16 @@ public class WolfAI : MonoBehaviour
     private void CatchScout()
     {
         if (caughtScout) return;
-        caughtScout = true;
 
         if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
+        if (gameManager != null && (gameManager.win || gameManager.lose)) return;
+        if (gameManager != null && gameManager.IsHelicopterExtractionActive)
+        {
+            // During active extraction lock, ignore catch overlap so rescue can complete.
+            return;
+        }
+
+        caughtScout = true;
         if (gameManager != null) gameManager.LoseGame("Killed by Wolf");
         else Debug.LogWarning("WolfAI.CatchScout: no GameManager found, cannot trigger lose UI.");
     }

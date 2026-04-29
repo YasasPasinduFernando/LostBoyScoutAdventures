@@ -99,7 +99,7 @@ namespace LostBoyScout.AI
         public bool    DangerDetected;
 
         // One of Idle, Explore, SearchFood, SearchWater, EscapeDanger,
-        // GoToShelter, GoToExit. Drives the old enum on ScoutAI.
+        // GoToShelter, GoToExit, HelicopterRescue. Drives the old enum on ScoutAI.
         public string  StateLabel = "Idle";
 
         public Vector2 Facing = Vector2.right;
@@ -121,6 +121,8 @@ namespace LostBoyScout.AI
     ///   Selector Root
     ///     Sequence "CriticalDanger"
     ///         WolfInCriticalRange -&gt; RecordDanger -&gt; FleeSticky
+    ///     Sequence "HelicopterRescue"
+    ///         HelicopterRescueCommitted (AI only) -&gt; Move/hold for extraction
     ///     Sequence "GoToExit"
     ///         ShouldGoToExit (smart: stats-safe OR lifeline) -&gt; MoveToExit
     ///     Sequence "Danger"
@@ -217,7 +219,8 @@ namespace LostBoyScout.AI
 
         private void DebugDecision(string category, string msg, bool force = false)
         {
-            if (owner != null) owner.DebugAIDecision(category, msg, force);
+            if (owner != null)
+                owner.DebugAIDecision(category, msg, force, tree != null ? tree.TickPathSoFar : null, state.Reason);
         }
 
         // -----------------------------------------------------------------
@@ -321,6 +324,11 @@ namespace LostBoyScout.AI
                 new ActionLeaf   ("RecordDanger",        ActRecordDanger),
                 new ActionLeaf   ("FleeSticky",          ActFleeSticky));
 
+            BTNode helicopterCommittedSeq = new Sequence(
+                "HelicopterRescue",
+                new ConditionLeaf("HelicopterRescueCommitted", CondHelicopterRescueCommittedForAi),
+                new ActionLeaf   ("HelicopterPickupNav", ActHelicopterPickupNavigation));
+
             // ---- GoToExit: single smart condition handles both the
             // "exit is in range and stats are safe" (normal) case AND
             // the "exit is the fastest survival plan" (lifeline) case.
@@ -404,14 +412,15 @@ namespace LostBoyScout.AI
 
             // Priority order:
             //   1. CriticalDanger  - wolf in kill range
-            //   2. GoToExit        - smart, handles lifeline for crisis
-            //   3. Danger          - wolf in flee range (bypassed by crisis)
-            //   4. HungerCrisis    - starving, full aggression
-            //   5. WaterCrisis     - dehydrated, full aggression
-            //   6. HungerSeek      - proactive eating (opportunistic)
-            //   7. WaterSeek       - proactive drinking (opportunistic)
-            //   8. Shelter         - night/rain comfort (not during crisis)
-            //   9. Wander          - default
+            //   2. HelicopterRescue - RNG committed: pickup / hold (beats exit)
+            //   3. GoToExit
+            //   4. Danger          - medium wolf range
+            //   5. HungerCrisis    - starving, full aggression
+            //   6. WaterCrisis     - dehydrated, full aggression
+            //   7. HungerSeek      - proactive eating (opportunistic)
+            //   8. WaterSeek       - proactive drinking (opportunistic)
+            //   9. Shelter         - night/rain comfort (not during crisis)
+            //   10. Wander         - default
             //
             // Both crises rank above both seeks so e.g. a water crisis
             // preempts a hunger seek. Both seeks rank above shelter so
@@ -419,7 +428,7 @@ namespace LostBoyScout.AI
             // what matches real survival priorities.
             return new Selector(
                 "Root",
-                criticalSeq, exitSeq, dangerSeq,
+                criticalSeq, helicopterCommittedSeq, exitSeq, dangerSeq,
                 hungerCrisisSeq, waterCrisisSeq,
                 hungerSeekSeq,   waterSeekSeq,
                 shelterSeq,
@@ -470,6 +479,12 @@ namespace LostBoyScout.AI
 
             Transform wolf = perception.FindNearestSensedWithTag("Wolf");
             Transform lion = perception.FindNearestSensedWithTag("Lion");
+
+            if (gameManager != null)
+            {
+                if (wolf != null && gameManager.IsTransformOnHelicopterIndicator(wolf)) wolf = null;
+                if (lion != null && gameManager.IsTransformOnHelicopterIndicator(lion)) lion = null;
+            }
 
             if (wolf == null && lion == null) return null;
             if (wolf == null)
@@ -651,6 +666,39 @@ namespace LostBoyScout.AI
             return false;
         }
         private bool CondNightOrRain()  { return gameManager != null && (gameManager.isNight || gameManager.isRaining); }
+
+        private bool CondHelicopterRescueCommittedForAi()
+        {
+            if (owner != null && owner.IsManualPlayerControl) return false;
+            if (gameManager == null) return false;
+            return gameManager.IsHelicopterRescuePending || gameManager.IsHelicopterRescueSequenceRunning;
+        }
+
+        private NodeStatus ActHelicopterPickupNavigation()
+        {
+            if (owner != null && owner.IsManualPlayerControl) return NodeStatus.Failure;
+            if (gameManager == null) return NodeStatus.Failure;
+
+            bool committed = gameManager.IsHelicopterRescuePending || gameManager.IsHelicopterRescueSequenceRunning;
+            if (!committed) return NodeStatus.Failure;
+
+            ClearResourceCommit();
+            state.DangerDetected = false;
+
+            state.StateLabel = "HelicopterRescue";
+            state.TargetName = "Helicopter";
+
+            if (gameManager.TryGetScoutHelicopterPickupWorldPosition(out Vector2 pickup))
+            {
+                state.Reason = "Rescue active - moving to pickup zone";
+                steering.MoveTowards(pickup, EffectiveSpeed(), Time.deltaTime, cfg.arriveDistance);
+                return NodeStatus.Running;
+            }
+
+            state.Reason = "Rescue pending - holding position (safe window)";
+            steering.MoveTowards(selfTr.position, EffectiveSpeed(), Time.deltaTime, cfg.arriveDistance);
+            return NodeStatus.Running;
+        }
 
         private void GetExitTarget(out Vector2 pos, out float dist, out Transform visibleTr, out bool fromMemory)
         {

@@ -13,10 +13,13 @@ public class LionActionLabelView : MonoBehaviour
 
     private LionAI lion;
     private TextMeshPro label;
+    private GameManager gameManager;
 
     private void Awake()
     {
         lion = GetComponent<LionAI>();
+
+        gameManager = FindFirstObjectByType<GameManager>();
 
         GameObject labelObject = new GameObject("Lion Action Label");
         labelObject.transform.SetParent(transform, false);
@@ -35,6 +38,13 @@ public class LionActionLabelView : MonoBehaviour
     private void LateUpdate()
     {
         if (lion == null || label == null) return;
+
+        if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
+        if (gameManager != null && (gameManager.win || gameManager.lose))
+        {
+            label.text = string.Empty;
+            return;
+        }
 
         label.transform.localPosition = worldOffset;
         label.text = BuildActionText();

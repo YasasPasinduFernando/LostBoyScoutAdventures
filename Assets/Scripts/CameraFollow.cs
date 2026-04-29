@@ -172,7 +172,9 @@ public class CameraFollow : MonoBehaviour
 
     private static bool HasMapBoundsTag(SpriteRenderer sr)
     {
-        return sr != null && sr.tag == "MapBounds";
+        if (sr == null || sr.gameObject == null) return false;
+        string n = sr.gameObject.name.ToLowerInvariant();
+        return n.Contains("mapbounds") || n.Contains("map_bounds") || n.Contains("worldbounds");
     }
 
     /// <summary>

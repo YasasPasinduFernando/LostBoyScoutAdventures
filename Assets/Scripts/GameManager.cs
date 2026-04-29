@@ -1,3 +1,4 @@
+using System.Collections;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
@@ -71,6 +72,9 @@ public class GameManager : MonoBehaviour
     [Tooltip("How often (seconds) we roll the dice for a rescue.")]
     public float rescueCheckInterval = 15f;
 
+    [Tooltip("If false, random helicopter rescue is fully disabled (no auto trigger / no rescue-ready indicator).")]
+    [SerializeField] private bool autoHelicopterRescueEnabled = true;
+
     private float survivalTimer    = 0f;
     private float rescueCheckTimer = 0f;
 
@@ -125,6 +129,23 @@ public class GameManager : MonoBehaviour
     [Header("Helicopter Indicator (optional)")]
     [Tooltip("Optional world/UI marker shown once helicopter rescue becomes possible. This makes rescue state obvious during demos.")]
     [SerializeField] private GameObject helicopterIndicator;
+    [Header("Helicopter Rescue Presentation")]
+    [Tooltip("If true, rescue success first shows a short 'incoming' indicator sequence, then triggers win.")]
+    [SerializeField] private bool playHelicopterRescueSequence = true;
+    [Tooltip("How long the incoming helicopter sequence is before win is awarded.")]
+    [SerializeField] private float helicopterArrivalDelay = 2.25f;
+    [Tooltip("Scale multiplier used while the helicopter indicator pulses.")]
+    [SerializeField] private float helicopterPulseScale = 1.2f;
+    [Tooltip("If true, helicopter rescue waits until weather and hunter-safety conditions are met.")]
+    [SerializeField] private bool requireSafeRescueWindow = true;
+    [Tooltip("If a wolf/lion is inside this radius around scout, helicopter will hold and ask scout to move safe.")]
+    [SerializeField] private float helicopterHunterSafeRadius = 5f;
+    [Tooltip("If true, scout must stay inside helicopter pickup cone before rescue completes.")]
+    [SerializeField] private bool requireHelicopterConeForPickup = true;
+    [Tooltip("Seconds the scout must stay inside the green circle (AI / non-manual) before win. Increase for a longer hold.")]
+    [SerializeField] private float helicopterConeLockTime = 1.1f;
+    [Tooltip("Same hold time when the player drives the scout manually (often shorter for responsiveness).")]
+    [SerializeField] private float manualHelicopterConeLockTime = 0.45f;
 
     [Header("Weather Visuals (optional)")]
     [Tooltip("Optional ParticleSystem/GameObject shown while isRaining is true.")]
@@ -189,6 +210,92 @@ public class GameManager : MonoBehaviour
     private AudioSource rainAmbientSource;
     private AudioSource nightAmbientSource;
     private AudioSource pickupSfxSource;
+    private bool rescueReadyAnnounced;
+    private bool rescueSequenceRunning;
+    private bool rescuePendingWin;
+    private string rescueHoldReason = string.Empty;
+    private string lastRescueHoldReason = string.Empty;
+    private float rescueConeLockTimer;
+    private bool rescueExtractionLockActive;
+
+    /// <summary>
+    /// True while scout is inside active helicopter extraction lock window.
+    /// Predators can read this to avoid unfair last-frame catch interruptions.
+    /// </summary>
+    public bool IsHelicopterExtractionActive => rescuePendingWin && rescueExtractionLockActive && !win && !lose;
+    /// <summary>
+    /// True while rescue is pending (search/hold/lock phases). Used to pause
+    /// unfair survival drain during extraction flow.
+    /// </summary>
+    public bool IsHelicopterRescuePending => rescuePendingWin && !win && !lose;
+    public bool IsAutoHelicopterRescueEnabled => autoHelicopterRescueEnabled;
+
+    /// <summary>
+    /// True during the short cinematic fly-in before win is awarded.
+    /// </summary>
+    public bool IsHelicopterRescueSequenceRunning => rescueSequenceRunning && !win && !lose;
+
+    /// <summary>
+    /// Helicopter marker is visible (unlock time reached) but committed rescue has not started yet — RNG still rolling.
+    /// </summary>
+    public bool IsHelicopterUnlockVisiblePhaseForScout()
+    {
+        if (win || lose) return false;
+        if (helicopterIndicator == null || !helicopterIndicator.activeInHierarchy) return false;
+        if (rescuePendingWin || rescueSequenceRunning) return false;
+        return survivalTimer >= rescueUnlockTime;
+    }
+
+    /// <summary>
+    /// Pause hunger/water drain whenever the helicopter icon is relevant (unlock wait, pending pickup, or sequence).
+    /// </summary>
+    public bool IsHelicopterScoutSurvivalPause()
+    {
+        if (win || lose) return false;
+        if (rescuePendingWin || rescueSequenceRunning) return true;
+        if (helicopterIndicator == null || !helicopterIndicator.activeInHierarchy) return false;
+        return survivalTimer >= rescueUnlockTime;
+    }
+
+    /// <summary>
+    /// Pickup ring center when the scout may move toward the helicopter (not during rain/hunter hold).
+    /// Only true while <see cref="HelicopterRescueView.IsPickupGuidanceActive"/> (green ring visible / heli following).
+    /// </summary>
+    public bool TryGetScoutHelicopterPickupWorldPosition(out Vector2 worldCenter)
+    {
+        worldCenter = Vector2.zero;
+        if (win || lose) return false;
+        if (helicopterIndicator == null || !helicopterIndicator.activeInHierarchy) return false;
+
+        if (!(rescuePendingWin || rescueSequenceRunning)) return false;
+
+        if (ShouldHoldHelicopterRescue(out _)) return false;
+
+        HelicopterRescueView hv = helicopterIndicator.GetComponent<HelicopterRescueView>();
+        if (hv != null)
+        {
+            if (!hv.IsPickupGuidanceActive)
+            {
+                worldCenter = Vector2.zero;
+                return false;
+            }
+
+            worldCenter = hv.GetRescueCircleCenterWorld();
+            return true;
+        }
+
+        worldCenter = helicopterIndicator.transform.position;
+        return true;
+    }
+
+    /// <summary>
+    /// Treats the helicopter indicator hierarchy as non-predator for scout perception.
+    /// </summary>
+    public bool IsTransformOnHelicopterIndicator(Transform t)
+    {
+        if (t == null || helicopterIndicator == null) return false;
+        return t == helicopterIndicator.transform || t.IsChildOf(helicopterIndicator.transform);
+    }
 
     private Material rainOverlayRuntimeMaterial;
     private static readonly int TintId = Shader.PropertyToID("_Tint");
@@ -310,6 +417,7 @@ public class GameManager : MonoBehaviour
         UpdateDayNight();
         UpdateRain();
         UpdateRescue();
+        UpdatePendingHelicopterRescue();
         UpdateUI();
         RefreshEnvironmentWarning();
     }
@@ -520,17 +628,17 @@ public class GameManager : MonoBehaviour
 
         if (isNight && isRaining)
         {
-            message = "Danger: night + rain reduce vision";
+            message = "Danger: night + rain reduce vision and movement speed";
             color = new Color(1f, 0.62f, 0.28f, 1f);
         }
         else if (isNight)
         {
-            message = "Danger: night reduces vision";
+            message = "Danger: night reduces vision and movement speed";
             color = new Color(0.95f, 0.86f, 0.36f, 1f);
         }
         else if (isRaining)
         {
-            message = "Warning: rain reduces vision";
+            message = "Warning: rain reduces vision and movement speed";
             color = new Color(0.7f, 0.9f, 1f, 1f);
         }
 
@@ -543,7 +651,15 @@ public class GameManager : MonoBehaviour
 
     private void UpdateRescue()
     {
+        if (!autoHelicopterRescueEnabled) return;
+        if (rescueSequenceRunning || rescuePendingWin) return;
         if (survivalTimer < rescueUnlockTime) return; // not enough time yet
+
+        if (!rescueReadyAnnounced)
+        {
+            rescueReadyAnnounced = true;
+            ShowEnvironmentAnnouncement("Helicopter rescue is now possible", new Color(0.76f, 0.95f, 1f, 1f));
+        }
 
         rescueCheckTimer -= Time.deltaTime;
         if (rescueCheckTimer <= 0f)
@@ -552,9 +668,275 @@ public class GameManager : MonoBehaviour
 
             if (Random.value < rescueChance)
             {
-                WinGame("Rescued by Helicopter!");
+                ShowEnvironmentAnnouncement("Rescue triggered! Move to helicopter pickup.", new Color(0.7f, 0.95f, 1f, 1f));
+                RequestHelicopterRescueWin();
             }
         }
+    }
+
+    private void RequestHelicopterRescueWin()
+    {
+        if (win || lose) return;
+        if (rescueSequenceRunning || rescuePendingWin) return;
+
+        if (!requireSafeRescueWindow)
+        {
+            TriggerHelicopterRescueWin();
+            return;
+        }
+
+        rescuePendingWin = true;
+        rescueHoldReason = string.Empty;
+        rescueConeLockTimer = 0f;
+        rescueExtractionLockActive = false;
+        ShowEnvironmentAnnouncement("Helicopter is searching... keep moving safe", new Color(0.8f, 0.95f, 1f, 1f));
+        if (!ShouldHoldHelicopterRescue(out _))
+            EnsureHelicopterPickupPresentationActive();
+    }
+
+    private void UpdatePendingHelicopterRescue()
+    {
+        if (!rescuePendingWin) return;
+        if (win || lose) { rescuePendingWin = false; return; }
+
+        if (!rescueExtractionLockActive && ShouldHoldHelicopterRescue(out string holdReason))
+        {
+            rescueHoldReason = holdReason;
+            rescueConeLockTimer = 0f;
+            if (rescueHoldReason != lastRescueHoldReason)
+            {
+                ShowEnvironmentAnnouncement(rescueHoldReason, new Color(1f, 0.86f, 0.45f, 1f));
+                lastRescueHoldReason = rescueHoldReason;
+            }
+            EnsureHelicopterPickupPresentationActive();
+            return;
+        }
+
+        EnsureHelicopterPickupPresentationActive();
+
+        if (requireHelicopterConeForPickup)
+        {
+            bool inCone = IsScoutInHelicopterPickupCone();
+            if (!inCone)
+            {
+                rescueConeLockTimer = 0f;
+                rescueExtractionLockActive = false;
+                rescueHoldReason = "Move into green rescue circle";
+                if (rescueHoldReason != lastRescueHoldReason)
+                {
+                    ShowEnvironmentAnnouncement(rescueHoldReason, new Color(0.73f, 0.92f, 1f, 1f));
+                    lastRescueHoldReason = rescueHoldReason;
+                }
+                return;
+            }
+
+            rescueExtractionLockActive = true;
+            rescueConeLockTimer += Time.deltaTime;
+            float lockSeconds = GetCurrentHelicopterLockTime();
+            float remaining = Mathf.Max(0f, lockSeconds - rescueConeLockTimer);
+            int remainingMs = Mathf.CeilToInt(remaining * 1000f);
+            rescueHoldReason = "Hold inside rescue circle... " + remainingMs + "ms";
+            if (rescueHoldReason != lastRescueHoldReason)
+            {
+                lastRescueHoldReason = rescueHoldReason;
+            }
+
+            if (rescueConeLockTimer < Mathf.Max(0.1f, lockSeconds))
+            {
+                return;
+            }
+        }
+
+        rescuePendingWin = false;
+        rescueExtractionLockActive = false;
+        rescueHoldReason = string.Empty;
+        lastRescueHoldReason = string.Empty;
+        rescueConeLockTimer = 0f;
+        if (helicopterIndicator != null)
+        {
+            HelicopterRescueView hv = helicopterIndicator.GetComponent<HelicopterRescueView>();
+            if (hv != null) hv.SetHoldFollowActive(false);
+        }
+        TriggerHelicopterRescueWin();
+    }
+
+    private float GetCurrentHelicopterLockTime()
+    {
+        if (scout == null) scout = FindFirstObjectByType<ScoutAI>();
+        if (scout != null && scout.IsManualPlayerControl)
+        {
+            return Mathf.Max(0.1f, manualHelicopterConeLockTime);
+        }
+        return Mathf.Max(0.1f, helicopterConeLockTime);
+    }
+
+    private bool ShouldHoldHelicopterRescue(out string reason)
+    {
+        if (isRaining)
+        {
+            reason = "Helicopter waiting: keep low until rain stops";
+            return true;
+        }
+
+        if (scout == null) scout = FindFirstObjectByType<ScoutAI>();
+        if (scout != null)
+        {
+            Vector3 scoutPos = scout.transform.position;
+            float safeR = Mathf.Max(0.1f, helicopterHunterSafeRadius);
+
+            GameObject[] wolves = GameObject.FindGameObjectsWithTag("Wolf");
+            for (int i = 0; i < wolves.Length; i++)
+            {
+                if (wolves[i] == null || !wolves[i].activeInHierarchy) continue;
+                if (Vector3.Distance(wolves[i].transform.position, scoutPos) <= safeR)
+                {
+                    reason = "Go to safe place - avoid hunters";
+                    return true;
+                }
+            }
+
+            GameObject[] lions = GameObject.FindGameObjectsWithTag("Lion");
+            for (int i = 0; i < lions.Length; i++)
+            {
+                if (lions[i] == null || !lions[i].activeInHierarchy) continue;
+                if (Vector3.Distance(lions[i].transform.position, scoutPos) <= safeR)
+                {
+                    reason = "Go to safe place - avoid hunters";
+                    return true;
+                }
+            }
+        }
+
+        reason = string.Empty;
+        return false;
+    }
+
+    private bool IsScoutInHelicopterPickupCone()
+    {
+        if (helicopterIndicator == null) return true;
+        HelicopterRescueView hv = helicopterIndicator.GetComponent<HelicopterRescueView>();
+        if (hv == null) return true; // fallback compatibility
+        return hv.IsScoutInsidePickupCone();
+    }
+
+    private void EnsureHelicopterPickupPresentationActive()
+    {
+        if (helicopterIndicator == null) return;
+        helicopterIndicator.SetActive(true);
+        HelicopterRescueView hv = helicopterIndicator.GetComponent<HelicopterRescueView>();
+        if (hv == null) return;
+        if (scout == null) scout = FindFirstObjectByType<ScoutAI>();
+        if (scout != null) hv.ConfigureTarget(scout.transform);
+        hv.SetHoldFollowActive(true);
+    }
+
+    private void TriggerHelicopterRescueWin()
+    {
+        if (win || lose) return;
+        if (rescueSequenceRunning) return;
+
+        if (!playHelicopterRescueSequence || helicopterIndicator == null)
+        {
+            WinGame("Rescued by Helicopter!");
+            return;
+        }
+
+        StartCoroutine(HelicopterRescueSequenceRoutine());
+    }
+
+    /// <summary>
+    /// Manual trigger for demo panels/buttons. Uses the same helicopter
+    /// rescue pipeline as RNG success (including optional sequence).
+    /// When rescue is already running, still gives visible feedback so the
+    /// button never feels "dead" during hitches or duplicate taps.
+    /// </summary>
+    public void TriggerHelicopterRescueNow()
+    {
+        if (win || lose)
+        {
+            HelicopterManualTapFeedback("Game already ended.");
+            return;
+        }
+
+        if (rescueSequenceRunning)
+        {
+            HelicopterManualTapFeedback("Helicopter incoming — please wait…");
+            return;
+        }
+
+        if (rescuePendingWin)
+        {
+            EnsureHelicopterPickupPresentationActive();
+            string detail = string.IsNullOrEmpty(rescueHoldReason)
+                ? "Move to the green pickup ring when it appears."
+                : rescueHoldReason;
+            HelicopterManualTapFeedback("Rescue already active. " + detail);
+            return;
+        }
+
+        RequestHelicopterRescueWin();
+    }
+
+    private void HelicopterManualTapFeedback(string line)
+    {
+        ShowEnvironmentAnnouncement(line, new Color(0.78f, 0.94f, 1f, 1f));
+        Debug.Log("[GameManager] Helicopter button: " + line);
+    }
+
+    private IEnumerator HelicopterRescueSequenceRoutine()
+    {
+        rescueSequenceRunning = true;
+        helicopterIndicator.SetActive(true);
+        ShowEnvironmentAnnouncement("Helicopter incoming...", new Color(0.76f, 0.95f, 1f, 1f));
+
+        HelicopterRescueView rescueView = helicopterIndicator.GetComponent<HelicopterRescueView>();
+        if (rescueView != null)
+        {
+            if (scout == null) scout = FindFirstObjectByType<ScoutAI>();
+            if (scout != null) rescueView.ConfigureTarget(scout.transform);
+            rescueView.BeginRescueSequence();
+
+            float maxWait = Mathf.Max(0.1f, helicopterArrivalDelay + 5f);
+            float waited = 0f;
+            while (rescueView.IsSequenceRunning && waited < maxWait)
+            {
+                if (lose)
+                {
+                    rescueSequenceRunning = false;
+                    yield break;
+                }
+                waited += Time.deltaTime;
+                yield return null;
+            }
+        }
+        else
+        {
+            Transform tr = helicopterIndicator.transform;
+            Vector3 baseScale = tr.localScale;
+            float duration = Mathf.Max(0.1f, helicopterArrivalDelay);
+            float t = 0f;
+
+            while (t < duration)
+            {
+                if (lose)
+                {
+                    tr.localScale = baseScale;
+                    rescueSequenceRunning = false;
+                    yield break;
+                }
+
+                t += Time.deltaTime;
+                float pulse = 0.5f + 0.5f * Mathf.Sin(t * 8f);
+                float scale = Mathf.Lerp(1f, helicopterPulseScale, pulse);
+                tr.localScale = baseScale * scale;
+                yield return null;
+            }
+
+            tr.localScale = baseScale;
+        }
+
+        rescueSequenceRunning = false;
+        WinGame("Rescued by Helicopter!");
     }
 
     // ---------------------------------------------------------------
@@ -570,6 +952,7 @@ public class GameManager : MonoBehaviour
     {
         if (win || lose) return;
         win = true;
+        ClearPendingRescueHold();
         Debug.Log("WIN: " + reason);
         PlayWinSoundForReason(reason);
         ShowWin(reason);
@@ -582,9 +965,24 @@ public class GameManager : MonoBehaviour
     {
         if (win || lose) return;
         lose = true;
+        ClearPendingRescueHold();
         Debug.Log("LOSE: " + reason);
         PlayLoseSoundForReason(reason);
         ShowLose(reason);
+    }
+
+    private void ClearPendingRescueHold()
+    {
+        rescuePendingWin = false;
+        rescueExtractionLockActive = false;
+        rescueHoldReason = string.Empty;
+        lastRescueHoldReason = string.Empty;
+        rescueConeLockTimer = 0f;
+        if (helicopterIndicator != null)
+        {
+            HelicopterRescueView hv = helicopterIndicator.GetComponent<HelicopterRescueView>();
+            if (hv != null) hv.SetHoldFollowActive(false);
+        }
     }
 
     // ---------------------------------------------------------------
@@ -998,14 +1396,25 @@ public class GameManager : MonoBehaviour
             string s = isRaining ? "Raining" : "Clear";
             if (!win && !lose)
             {
-                float timeToRescue = Mathf.Max(0f, rescueUnlockTime - survivalTimer);
-                if (timeToRescue <= 0f)
+                if (!autoHelicopterRescueEnabled && !rescuePendingWin && !rescueSequenceRunning)
                 {
-                    s += " | Rescue possible";
+                    s += " | Rescue off";
+                }
+                else if (rescuePendingWin || rescueSequenceRunning)
+                {
+                    s += " | Rescue active";
                 }
                 else
                 {
-                    s += " | Rescue in " + Mathf.CeilToInt(timeToRescue) + "s";
+                    float timeToRescue = Mathf.Max(0f, rescueUnlockTime - survivalTimer);
+                    if (timeToRescue <= 0f)
+                    {
+                        s += " | Rescue possible (waiting chance)";
+                    }
+                    else
+                    {
+                        s += " | Rescue in " + Mathf.CeilToInt(timeToRescue) + "s";
+                    }
                 }
             }
             stateText.text = s;
@@ -1021,7 +1430,8 @@ public class GameManager : MonoBehaviour
 
         if (helicopterIndicator != null)
         {
-            bool rescueReady = survivalTimer >= rescueUnlockTime && !win && !lose;
+            bool rescueReady = (((autoHelicopterRescueEnabled && survivalTimer >= rescueUnlockTime && !win && !lose)
+                || rescueSequenceRunning || rescuePendingWin));
             helicopterIndicator.SetActive(rescueReady);
         }
 
@@ -1051,6 +1461,20 @@ public class GameManager : MonoBehaviour
         if (clip == null) return;
 
         pickupSfxSource.PlayOneShot(clip, pickupVolume);
+    }
+
+    /// <summary>
+    /// Main menu toggle for random helicopter rescue flow.
+    /// OFF: no unlock indicator and no probability-based trigger.
+    /// ON: existing unlock+chance behavior.
+    /// </summary>
+    public void SetAutoHelicopterRescueEnabled(bool enabled)
+    {
+        autoHelicopterRescueEnabled = enabled;
+        if (!enabled)
+        {
+            ClearPendingRescueHold();
+        }
     }
 
     private void EnsureAmbientSources()
