@@ -133,6 +133,8 @@ public class GameManager : MonoBehaviour
     [SerializeField] private GameObject nightOverlay;
     [Tooltip("Optional rain UI image/sprite overlay shown while isRaining is true.")]
     [SerializeField] private GameObject rainOverlay;
+    [Tooltip("Optional red UI overlay shown when the player loses.")]
+    [SerializeField] private GameObject gameOverRedOverlay;
 
     [Header("Rain Overlay Styling")]
     [Tooltip("Turns the rain overlay image into a subdued glass-rain look at runtime.")]
@@ -192,10 +194,13 @@ public class GameManager : MonoBehaviour
         }
         if (gameOverPanel != null) gameOverPanel.SetActive(false);
         if (helicopterIndicator != null) helicopterIndicator.SetActive(false);
+        EnsureGameOverRedOverlayExists();
         SetRainVisualActive(false);
         SetNightVisualActive(false);
+        SetGameOverRedOverlayActive(false);
         ConfigureOverlayAsNonBlocking(nightOverlay);
         ConfigureOverlayAsNonBlocking(rainOverlay);
+        ConfigureOverlayAsNonBlocking(gameOverRedOverlay);
         ConfigureRainOverlayAppearance();
         if (restartButton != null)
         {
@@ -415,6 +420,45 @@ public class GameManager : MonoBehaviour
         }
     }
 
+    private void SetGameOverRedOverlayActive(bool active)
+    {
+        if (gameOverRedOverlay != null && gameOverRedOverlay.activeSelf != active)
+        {
+            gameOverRedOverlay.SetActive(active);
+        }
+    }
+
+    private void EnsureGameOverRedOverlayExists()
+    {
+        if (gameOverRedOverlay != null) return;
+
+        Canvas canvas = FindFirstObjectByType<Canvas>();
+        if (canvas == null) return;
+
+        Transform existing = canvas.transform.Find("GameOverRedOverlay");
+        if (existing != null)
+        {
+            gameOverRedOverlay = existing.gameObject;
+            return;
+        }
+
+        GameObject overlay = new GameObject("GameOverRedOverlay", typeof(RectTransform), typeof(Image));
+        overlay.transform.SetParent(canvas.transform, false);
+
+        RectTransform rect = overlay.GetComponent<RectTransform>();
+        rect.anchorMin = Vector2.zero;
+        rect.anchorMax = Vector2.one;
+        rect.offsetMin = Vector2.zero;
+        rect.offsetMax = Vector2.zero;
+
+        Image img = overlay.GetComponent<Image>();
+        img.color = new Color(1f, 0.08f, 0.08f, 0.22f);
+        img.raycastTarget = false;
+
+        gameOverRedOverlay = overlay;
+        gameOverRedOverlay.SetActive(false);
+    }
+
     private void ShowEnvironmentAnnouncement(string message, Color color)
     {
         if (environmentAnnouncement != null)
@@ -514,13 +558,8 @@ public class GameManager : MonoBehaviour
     /// </summary>
     public void ShowWin(string reason = "")
     {
-        if (resultText != null)
-        {
-            resultText.text  = string.IsNullOrEmpty(reason)
-                ? "YOU WIN!"
-                : "YOU WIN!\n" + reason;
-            resultText.color = winColor;
-        }
+        SetGameOverRedOverlayActive(false);
+        StyleGameOverPanel(isWin: true, headline: "YOU WIN!", reason: reason);
         ShowGameOverPanel();
     }
 
@@ -530,13 +569,8 @@ public class GameManager : MonoBehaviour
     /// </summary>
     public void ShowLose(string reason)
     {
-        if (resultText != null)
-        {
-            resultText.text  = string.IsNullOrEmpty(reason)
-                ? "GAME OVER!"
-                : "GAME OVER - " + reason;
-            resultText.color = loseColor;
-        }
+        SetGameOverRedOverlayActive(true);
+        StyleGameOverPanel(isWin: false, headline: "GAME OVER", reason: reason);
         ShowGameOverPanel();
     }
 
@@ -545,7 +579,19 @@ public class GameManager : MonoBehaviour
         if (gameOverPanel != null)
         {
             gameOverPanel.SetActive(true);
+            // Force the game-over card to render above every other UI
+            // element including the red game-over overlay so the reason
+            // text and restart button stay legible.
             gameOverPanel.transform.SetAsLastSibling();
+
+            Canvas overrideCanvas = gameOverPanel.GetComponent<Canvas>();
+            if (overrideCanvas == null)
+            {
+                overrideCanvas = gameOverPanel.AddComponent<Canvas>();
+                gameOverPanel.AddComponent<GraphicRaycaster>();
+            }
+            overrideCanvas.overrideSorting = true;
+            overrideCanvas.sortingOrder = 5000;
         }
         if (restartButton != null)
         {
@@ -553,6 +599,281 @@ public class GameManager : MonoBehaviour
             restartButton.interactable = true;
             restartButton.transform.SetAsLastSibling();
         }
+    }
+
+    private void StyleGameOverPanel(bool isWin, string headline, string reason)
+    {
+        EnsureGameOverPanelExists();
+        if (gameOverPanel == null) return;
+
+        Color titleColor = isWin ? winColor : loseColor;
+
+        Image cardImage = gameOverPanel.GetComponent<Image>();
+        if (cardImage != null)
+        {
+            cardImage.color = isWin
+                ? new Color(0.05f, 0.12f, 0.07f, 0.95f)
+                : new Color(0.14f, 0.05f, 0.05f, 0.95f);
+        }
+
+        Outline cardOutline = gameOverPanel.GetComponent<Outline>();
+        if (cardOutline != null)
+        {
+            cardOutline.effectColor = isWin
+                ? new Color(0.55f, 1f, 0.6f, 0.65f)
+                : new Color(1f, 0.45f, 0.45f, 0.65f);
+        }
+
+        Transform titleTr = gameOverPanel.transform.Find("GameOverTitle");
+        if (titleTr != null)
+        {
+            Text title = titleTr.GetComponent<Text>();
+            if (title != null)
+            {
+                title.text = headline;
+                title.color = titleColor;
+            }
+        }
+
+        Transform reasonTr = gameOverPanel.transform.Find("GameOverReason");
+        if (reasonTr != null)
+        {
+            Text reasonText = reasonTr.GetComponent<Text>();
+            if (reasonText != null)
+            {
+                reasonText.text = string.IsNullOrEmpty(reason) ? "" : reason;
+                reasonText.color = isWin
+                    ? new Color(0.85f, 1f, 0.85f, 1f)
+                    : new Color(1f, 0.78f, 0.78f, 1f);
+            }
+        }
+
+        if (resultText != null)
+        {
+            resultText.text = string.IsNullOrEmpty(reason)
+                ? headline
+                : (isWin ? headline + "\n" + reason : headline + " - " + reason);
+            resultText.color = titleColor;
+            resultText.gameObject.SetActive(false);
+        }
+    }
+
+    private void EnsureGameOverPanelExists()
+    {
+        Canvas canvas = FindFirstObjectByType<Canvas>();
+        if (canvas == null) return;
+
+        if (gameOverPanel == null)
+        {
+            Transform existing = canvas.transform.Find("GameOverPanel");
+            gameOverPanel = existing != null ? existing.gameObject
+                                             : CreateGameOverPanelObject(canvas.transform);
+        }
+
+        // Normalize panel size and pivot so the styled children have
+        // enough room to display correctly even if the original panel was
+        // a tiny pre-existing inspector layout.
+        RectTransform panelRect = gameOverPanel.GetComponent<RectTransform>();
+        if (panelRect != null)
+        {
+            panelRect.anchorMin = new Vector2(0.5f, 0.5f);
+            panelRect.anchorMax = new Vector2(0.5f, 0.5f);
+            panelRect.pivot = new Vector2(0.5f, 0.5f);
+            panelRect.anchoredPosition = Vector2.zero;
+            if (panelRect.sizeDelta.x < 480f || panelRect.sizeDelta.y < 280f)
+            {
+                panelRect.sizeDelta = new Vector2(520f, 320f);
+            }
+        }
+
+        if (gameOverPanel.GetComponent<Outline>() == null)
+        {
+            Outline outline = gameOverPanel.AddComponent<Outline>();
+            outline.effectColor = new Color(1f, 0.5f, 0.5f, 0.6f);
+            outline.effectDistance = new Vector2(2f, -2f);
+        }
+
+        // Use a slightly taller card to fit the second action button.
+        if (panelRect != null && panelRect.sizeDelta.y < 380f)
+        {
+            panelRect.sizeDelta = new Vector2(Mathf.Max(panelRect.sizeDelta.x, 520f), 380f);
+        }
+
+        if (gameOverPanel.transform.Find("GameOverTitle") == null)
+        {
+            CreateText(gameOverPanel.transform, "GameOverTitle", "GAME OVER", new Vector2(0f, 140f),
+                       new Vector2(440f, 80f), 56, FontStyle.Bold, TextAnchor.MiddleCenter, Color.white);
+        }
+        if (gameOverPanel.transform.Find("GameOverReason") == null)
+        {
+            CreateText(gameOverPanel.transform, "GameOverReason", "", new Vector2(0f, 80f),
+                       new Vector2(440f, 60f), 22, FontStyle.Italic, TextAnchor.MiddleCenter, new Color(1f, 0.85f, 0.85f, 1f));
+        }
+        Transform restartTr = gameOverPanel.transform.Find("GameOverRestart");
+        if (restartTr == null)
+        {
+            // Hide any pre-existing legacy restart button so the new styled
+            // one is the only visible action on the panel.
+            if (restartButton != null && restartButton.gameObject.name != "GameOverRestart")
+            {
+                restartButton.gameObject.SetActive(false);
+            }
+            restartButton = CreateRestartButton(gameOverPanel.transform);
+        }
+        else
+        {
+            RectTransform rrect = restartTr.GetComponent<RectTransform>();
+            if (rrect != null) rrect.anchoredPosition = new Vector2(0f, -20f);
+            restartButton = restartTr.GetComponent<Button>();
+            if (restartButton != null)
+            {
+                restartButton.onClick.RemoveAllListeners();
+                restartButton.onClick.AddListener(RestartGame);
+            }
+        }
+
+        Transform mainMenuTr = gameOverPanel.transform.Find("GameOverMainMenu");
+        if (mainMenuTr == null)
+        {
+            CreateMainMenuButton(gameOverPanel.transform);
+        }
+        else
+        {
+            Button mmBtn = mainMenuTr.GetComponent<Button>();
+            if (mmBtn != null)
+            {
+                mmBtn.onClick.RemoveAllListeners();
+                mmBtn.onClick.AddListener(GoToMainMenu);
+            }
+        }
+    }
+
+    private GameObject CreateGameOverPanelObject(Transform canvas)
+    {
+        GameObject panel = new GameObject("GameOverPanel", typeof(RectTransform), typeof(Image));
+        panel.transform.SetParent(canvas, false);
+
+        RectTransform rect = panel.GetComponent<RectTransform>();
+        rect.anchorMin = new Vector2(0.5f, 0.5f);
+        rect.anchorMax = new Vector2(0.5f, 0.5f);
+        rect.pivot = new Vector2(0.5f, 0.5f);
+        rect.anchoredPosition = Vector2.zero;
+        rect.sizeDelta = new Vector2(520f, 320f);
+
+        Image bg = panel.GetComponent<Image>();
+        bg.color = new Color(0.05f, 0.07f, 0.12f, 0.95f);
+
+        Outline outline = panel.AddComponent<Outline>();
+        outline.effectColor = new Color(1f, 0.5f, 0.5f, 0.6f);
+        outline.effectDistance = new Vector2(2f, -2f);
+
+        return panel;
+    }
+
+    private Button CreateRestartButton(Transform parent)
+    {
+        GameObject btnObj = new GameObject("GameOverRestart", typeof(RectTransform), typeof(Image), typeof(Button));
+        btnObj.transform.SetParent(parent, false);
+
+        RectTransform rect = btnObj.GetComponent<RectTransform>();
+        rect.anchorMin = new Vector2(0.5f, 0.5f);
+        rect.anchorMax = new Vector2(0.5f, 0.5f);
+        rect.pivot = new Vector2(0.5f, 0.5f);
+        rect.anchoredPosition = new Vector2(0f, -20f);
+        rect.sizeDelta = new Vector2(280f, 64f);
+
+        Image bg = btnObj.GetComponent<Image>();
+        bg.color = new Color(0.16f, 0.45f, 0.8f, 0.97f);
+
+        Outline outline = btnObj.AddComponent<Outline>();
+        outline.effectColor = new Color(0f, 0f, 0f, 0.55f);
+        outline.effectDistance = new Vector2(1f, -1f);
+
+        Button btn = btnObj.GetComponent<Button>();
+        btn.onClick.RemoveAllListeners();
+        btn.onClick.AddListener(RestartGame);
+
+        ColorBlock colors = btn.colors;
+        colors.normalColor = Color.white;
+        colors.highlightedColor = new Color(1f, 1f, 1f, 0.85f);
+        colors.pressedColor = new Color(0.8f, 0.8f, 0.8f, 1f);
+        colors.selectedColor = Color.white;
+        btn.colors = colors;
+
+        CreateText(btnObj.transform, "Text", "RESTART", Vector2.zero, Vector2.zero, 28,
+                   FontStyle.Bold, TextAnchor.MiddleCenter, Color.white, fillParent: true);
+
+        return btn;
+    }
+
+    private Button CreateMainMenuButton(Transform parent)
+    {
+        GameObject btnObj = new GameObject("GameOverMainMenu", typeof(RectTransform), typeof(Image), typeof(Button));
+        btnObj.transform.SetParent(parent, false);
+
+        RectTransform rect = btnObj.GetComponent<RectTransform>();
+        rect.anchorMin = new Vector2(0.5f, 0.5f);
+        rect.anchorMax = new Vector2(0.5f, 0.5f);
+        rect.pivot = new Vector2(0.5f, 0.5f);
+        rect.anchoredPosition = new Vector2(0f, -100f);
+        rect.sizeDelta = new Vector2(280f, 56f);
+
+        Image bg = btnObj.GetComponent<Image>();
+        bg.color = new Color(0.32f, 0.36f, 0.46f, 0.97f);
+
+        Outline outline = btnObj.AddComponent<Outline>();
+        outline.effectColor = new Color(0f, 0f, 0f, 0.55f);
+        outline.effectDistance = new Vector2(1f, -1f);
+
+        Button btn = btnObj.GetComponent<Button>();
+        btn.onClick.RemoveAllListeners();
+        btn.onClick.AddListener(GoToMainMenu);
+
+        ColorBlock colors = btn.colors;
+        colors.normalColor = Color.white;
+        colors.highlightedColor = new Color(1f, 1f, 1f, 0.85f);
+        colors.pressedColor = new Color(0.8f, 0.8f, 0.8f, 1f);
+        colors.selectedColor = Color.white;
+        btn.colors = colors;
+
+        CreateText(btnObj.transform, "Text", "MAIN MENU", Vector2.zero, Vector2.zero, 24,
+                   FontStyle.Bold, TextAnchor.MiddleCenter, Color.white, fillParent: true);
+
+        return btn;
+    }
+
+    private static Text CreateText(Transform parent, string name, string value, Vector2 pos, Vector2 size,
+                                   int fontSize, FontStyle style, TextAnchor alignment, Color color,
+                                   bool fillParent = false)
+    {
+        GameObject obj = new GameObject(name, typeof(RectTransform), typeof(Text));
+        obj.transform.SetParent(parent, false);
+
+        RectTransform rect = obj.GetComponent<RectTransform>();
+        if (fillParent)
+        {
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = Vector2.zero;
+            rect.offsetMax = Vector2.zero;
+        }
+        else
+        {
+            rect.anchorMin = new Vector2(0.5f, 0.5f);
+            rect.anchorMax = new Vector2(0.5f, 0.5f);
+            rect.pivot = new Vector2(0.5f, 0.5f);
+            rect.anchoredPosition = pos;
+            rect.sizeDelta = size;
+        }
+
+        Text text = obj.GetComponent<Text>();
+        text.text = value;
+        text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        text.fontSize = fontSize;
+        text.fontStyle = style;
+        text.alignment = alignment;
+        text.color = color;
+        return text;
     }
 
     /// <summary>
@@ -563,6 +884,33 @@ public class GameManager : MonoBehaviour
     public void RestartGame()
     {
         Debug.Log("Restart button clicked");
+        MainMenuPauseController menuController = FindFirstObjectByType<MainMenuPauseController>();
+        if (menuController != null)
+        {
+            menuController.PrepareRestartInCurrentMode();
+        }
+        Time.timeScale = 1f;
+        UnityEngine.SceneManagement.SceneManager.LoadScene(
+            UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex
+        );
+    }
+
+    /// <summary>
+    /// Returns to the main menu from the game-over screen. Reloads the
+    /// scene to clear all per-round state (red overlay, AI, pickups,
+    /// win/lose flags) and shows the main menu after the reload.
+    /// </summary>
+    public void GoToMainMenu()
+    {
+        Debug.Log("Game-over Main Menu button clicked");
+        MainMenuPauseController menuController = FindFirstObjectByType<MainMenuPauseController>();
+        if (menuController != null)
+        {
+            menuController.GoToMainMenuFromGameOver();
+            return;
+        }
+
+        // Fallback if no menu controller is present in the scene.
         Time.timeScale = 1f;
         UnityEngine.SceneManagement.SceneManager.LoadScene(
             UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex

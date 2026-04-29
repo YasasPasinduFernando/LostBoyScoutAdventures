@@ -2,6 +2,9 @@ using UnityEngine;
 using LostBoyScout.AI;
 using System;
 using System.IO;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
 
 /// <summary>
 /// ScoutAI - Thin facade over <see cref="ScoutBrain"/>.
@@ -234,6 +237,9 @@ public class ScoutAI : MonoBehaviour
     private ScoutBrainState brainState;
     private float nextAIDebugLogTime = 0f;
     private bool aiFileLoggerReady = false;
+    private bool manualPlayerControl = false;
+
+    public bool IsManualPlayerControl => manualPlayerControl;
 
     // One-shot guard so a fatal condition (starvation, dehydration,
     // exhaustion, wolf catch) is processed exactly once, no matter how
@@ -419,6 +425,12 @@ public class ScoutAI : MonoBehaviour
         UpdateStats();
         if (CheckFatalStats()) return;
 
+        if (manualPlayerControl)
+        {
+            HandleManualPlayerMovement();
+            return;
+        }
+
         brain?.Tick(Time.deltaTime);
 
         if (brainState != null)
@@ -437,6 +449,19 @@ public class ScoutAI : MonoBehaviour
         }
     }
 
+    public void SetManualPlayerControl(bool enabled)
+    {
+        manualPlayerControl = enabled;
+        if (!enabled) return;
+
+        CurrentReason = "Manual control";
+        CurrentTargetName = "Player input";
+        DangerDetected = false;
+        ActiveBTPath = "ManualControl";
+        ExitDecision = "Manual mode active";
+        currentState = State.Explore;
+    }
+
     private static State MapLabelToState(string label)
     {
         switch (label)
@@ -449,6 +474,66 @@ public class ScoutAI : MonoBehaviour
             case "GoToExit":     return State.GoToExit;
             default:             return State.Idle;
         }
+    }
+
+    private void HandleManualPlayerMovement()
+    {
+        Vector2 input = ReadMovementInput();
+        if (input.sqrMagnitude > 1f) input.Normalize();
+
+        float speed = moveSpeed;
+        if (gameManager != null)
+        {
+            if (gameManager.isRaining) speed *= rainSpeedMultiplier;
+            if (gameManager.isNight) speed *= nightSpeedMultiplier;
+        }
+        if (energy < lowEnergyThreshold) speed *= lowEnergySpeedMultiplier;
+
+        Vector2 currentPos = transform.position;
+        Vector2 nextPos = currentPos + input * (speed * Time.deltaTime);
+        nextPos.x = Mathf.Clamp(nextPos.x, minX, maxX);
+        nextPos.y = Mathf.Clamp(nextPos.y, minY, maxY);
+        transform.position = nextPos;
+
+        if (perception != null && input.sqrMagnitude > 0.0001f)
+        {
+            perception.facing = input.normalized;
+        }
+
+        CurrentReason = input.sqrMagnitude > 0.0001f ? "Manual move" : "Manual idle";
+        CurrentTargetName = "Player input";
+        ActiveBTPath = "ManualControl";
+        ExitKnown = false;
+        ExitVisible = false;
+        ExitDistance = 0f;
+        ExitDecision = "Manual mode active";
+        currentState = State.Explore;
+    }
+
+    private static Vector2 ReadMovementInput()
+    {
+        Vector2 input = Vector2.zero;
+
+#if ENABLE_LEGACY_INPUT_MANAGER
+        input.x = Input.GetAxisRaw("Horizontal");
+        input.y = Input.GetAxisRaw("Vertical");
+#endif
+
+#if ENABLE_INPUT_SYSTEM
+        if (Mathf.Abs(input.x) < 0.01f && Mathf.Abs(input.y) < 0.01f)
+        {
+            Keyboard kb = Keyboard.current;
+            if (kb != null)
+            {
+                if (kb.leftArrowKey.isPressed || kb.aKey.isPressed) input.x -= 1f;
+                if (kb.rightArrowKey.isPressed || kb.dKey.isPressed) input.x += 1f;
+                if (kb.downArrowKey.isPressed || kb.sKey.isPressed) input.y -= 1f;
+                if (kb.upArrowKey.isPressed || kb.wKey.isPressed) input.y += 1f;
+            }
+        }
+#endif
+
+        return input;
     }
 
     // ===============================================================
