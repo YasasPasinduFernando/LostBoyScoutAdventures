@@ -68,6 +68,12 @@ public class ItemPickup : MonoBehaviour
             scout.DebugAIDecision("PICKUP", msg, force: true);
         }
 
+        GameManager gm = scout.gameManager != null ? scout.gameManager : FindFirstObjectByType<GameManager>();
+        if (gm != null)
+        {
+            gm.PlayPickupSfx(pickupType == PickupType.Water);
+        }
+
         Destroy(gameObject);
     }
 }

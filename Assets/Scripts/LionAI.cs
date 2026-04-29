@@ -52,6 +52,13 @@ public class LionAI : MonoBehaviour
     [Header("Stuck Recovery")]
     [SerializeField] private float stuckRepickSeconds = 1.5f;
 
+    [Header("Chase SFX (optional)")]
+    [Tooltip("Roar played when the lion starts chasing the scout.")]
+    [SerializeField] private AudioClip chaseSfxClip;
+    [SerializeField, Range(0f, 1f)] private float chaseSfxVolume = 1f;
+    [Tooltip("Minimum seconds between repeat chase roars.")]
+    [SerializeField] private float chaseSfxCooldown = 4f;
+
     [Header("Game Manager (optional)")]
     [SerializeField] private GameManager gameManager;
 
@@ -67,6 +74,9 @@ public class LionAI : MonoBehaviour
     private WolfBrainState brainState;
     private bool caughtScout;
     private Vector2 homePosition;
+    private State previousState = State.Patrol;
+    private AudioSource chaseSfxSource;
+    private float nextChaseSfxTime;
 
     public string ActivePath => brainState != null ? brainState.ActivePath : "";
     public Vector2 CurrentFacing => brainState != null && brainState.Facing.sqrMagnitude > 0.0001f
@@ -119,14 +129,33 @@ public class LionAI : MonoBehaviour
         brain = new WolfBrain(transform, cfg, brainState, CatchScout);
         brain.SetGameManager(gameManager);
 
+        EnsureChaseSfxSource();
+
         GameObject scout = GameObject.FindGameObjectWithTag("Player");
         if (scout != null) brain.SetPlayer(scout.transform);
     }
 
+    private void EnsureChaseSfxSource()
+    {
+        chaseSfxSource = GetComponent<AudioSource>();
+        if (chaseSfxSource == null) chaseSfxSource = gameObject.AddComponent<AudioSource>();
+        chaseSfxSource.playOnAwake = false;
+        chaseSfxSource.loop = false;
+        chaseSfxSource.spatialBlend = 0f;
+    }
+
     private void Update()
     {
-        if (gameManager != null && (gameManager.win || gameManager.lose)) return;
-        if (caughtScout) return;
+        if (gameManager != null && (gameManager.win || gameManager.lose))
+        {
+            StopChaseSfx();
+            return;
+        }
+        if (caughtScout)
+        {
+            StopChaseSfx();
+            return;
+        }
 
         if (brain != null)
         {
@@ -144,6 +173,30 @@ public class LionAI : MonoBehaviour
                 case "Investigate": currentState = State.Investigate; break;
                 default: currentState = State.Patrol; break;
             }
+        }
+
+        if (currentState == State.Chase && previousState != State.Chase)
+        {
+            TryPlayChaseSfx();
+        }
+        previousState = currentState;
+    }
+
+    private void TryPlayChaseSfx()
+    {
+        if (chaseSfxClip == null || chaseSfxSource == null) return;
+        if (Time.time < nextChaseSfxTime) return;
+        if (gameManager != null && (gameManager.win || gameManager.lose)) return;
+
+        chaseSfxSource.PlayOneShot(chaseSfxClip, chaseSfxVolume);
+        nextChaseSfxTime = Time.time + Mathf.Max(0f, chaseSfxCooldown);
+    }
+
+    private void StopChaseSfx()
+    {
+        if (chaseSfxSource != null && chaseSfxSource.isPlaying)
+        {
+            chaseSfxSource.Stop();
         }
     }
 
