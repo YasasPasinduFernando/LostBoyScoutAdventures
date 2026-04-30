@@ -15,6 +15,8 @@ public class TempleRunHudPanel : MonoBehaviour
     [SerializeField] private Vector2 panelSize = new Vector2(260f, 152f);
     [SerializeField] private float topPadding = 12f;
     [SerializeField] private float sidePadding = 16f;
+    [SerializeField, Tooltip("Pushes Hunger/Water/Energy rows downward inside the panel.")]
+    private float statRowsTopPadding = 12f;
 
     [Header("Text Sizes")]
     [SerializeField] private float dayNightFontSize = 24f;
@@ -41,9 +43,10 @@ public class TempleRunHudPanel : MonoBehaviour
 
         RectTransform panelRect = EnsurePanel(canvas.transform);
         StyleTopTexts();
-        StyleSlider(panelRect, gameManager.hungerSlider, hungerLabel, new Color(0.95f, 0.73f, 0.22f), 76f);
-        StyleSlider(panelRect, gameManager.waterSlider, waterLabel, new Color(0.34f, 0.8f, 1f), 102f);
-        StyleSlider(panelRect, gameManager.energySlider, energyLabel, new Color(0.6f, 0.95f, 0.45f), 128f);
+        float rowStart = 76f + statRowsTopPadding;
+        StyleSlider(panelRect, gameManager.hungerSlider, hungerLabel, new Color(0.95f, 0.73f, 0.22f), rowStart);
+        StyleSlider(panelRect, gameManager.waterSlider, waterLabel, new Color(0.34f, 0.8f, 1f), rowStart + 26f);
+        StyleSlider(panelRect, gameManager.energySlider, energyLabel, new Color(0.6f, 0.95f, 0.45f), rowStart + 52f);
     }
 
     private RectTransform EnsurePanel(Transform parent)

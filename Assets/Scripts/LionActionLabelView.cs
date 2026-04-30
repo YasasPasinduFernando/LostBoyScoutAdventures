@@ -53,6 +53,11 @@ public class LionActionLabelView : MonoBehaviour
 
     private string BuildActionText()
     {
+        if (lion.IsAvoidingShelter)
+        {
+            return "Avoiding shelter";
+        }
+
         switch (lion.currentState)
         {
             case LionAI.State.Chase:
@@ -66,6 +71,11 @@ public class LionActionLabelView : MonoBehaviour
 
     private Color BuildActionColor()
     {
+        if (lion.IsAvoidingShelter)
+        {
+            return new Color(0.72f, 0.95f, 1f, 1f);
+        }
+
         switch (lion.currentState)
         {
             case LionAI.State.Chase:

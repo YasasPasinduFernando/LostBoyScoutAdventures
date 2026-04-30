@@ -99,6 +99,19 @@ public class WolfAI : MonoBehaviour
 
     [Header("Game Manager (optional)")]
     [SerializeField] private GameManager gameManager;
+    [Header("Shelter Safety")]
+    [SerializeField, Tooltip("Extra distance around shelter treated as safe zone where wolf should not enter/catch.")]
+    private float shelterSafetyPadding = 0.45f;
+    [SerializeField, Tooltip("Fallback radius if shelter has no collider.")]
+    private float shelterFallbackRadius = 1.2f;
+    [SerializeField, Tooltip("No-go radius around shelter where wolf keeps distance while shelter safety is active.")]
+    private float shelterOuterAvoidRadius = 3.2f;
+    [SerializeField, Tooltip("Extra scout-near-shelter buffer that still counts as shelter-safe (prevents edge re-trigger).")]
+    private float scoutShelterBufferRadius = 1.1f;
+    [SerializeField, Tooltip("Seconds to disengage/patrol away after shelter avoidance before normal chase resumes.")]
+    private float shelterAvoidDisengageSeconds = 2.4f;
+    [SerializeField, Tooltip("After scout leaves shelter, keep chase blocked briefly to avoid instant re-lock at shelter edge.")]
+    private float shelterScoutCooldownSeconds = 1.4f;
 
     [Header("World Bounds")]
     [SerializeField, Tooltip("If true, min/max world bounds are auto-read from a map SpriteRenderer at runtime so Wolf/Scout/Camera share the same playable rectangle.")]
@@ -122,6 +135,11 @@ public class WolfAI : MonoBehaviour
     private float          nextChaseSfxTime;
     private float          baseMoveSpeed;
     private float          difficultySpeedMultiplier = 1f;
+    private bool           avoidingShelter;
+    private float          shelterDisengageUntil;
+    private Vector2        shelterDisengageTarget;
+    private bool           hasShelterDisengageTarget;
+    private float          scoutShelterBlockUntil;
 
     // Kept for gizmo compatibility - populated from brainState each frame.
     private Vector2 homePosition;
@@ -142,6 +160,7 @@ public class WolfAI : MonoBehaviour
             return range;
         }
     }
+    public bool IsAvoidingShelter => avoidingShelter;
 
     // ---------------------------------------------------------------
     // LIFECYCLE
@@ -309,13 +328,77 @@ public class WolfAI : MonoBehaviour
             return;
         }
 
-        // Re-resolve the player reference if the scout was spawned late
-        // or destroyed and respawned (e.g. on a scene reload).
+        // Re-resolve player and enforce shelter-safe disengage.
+        GameObject scoutObj = GameObject.FindGameObjectWithTag("Player");
         if (brain != null)
         {
-            GameObject scout = GameObject.FindGameObjectWithTag("Player");
-            if (scout != null) brain.SetPlayer(scout.transform);
+            if (scoutObj != null) brain.SetPlayer(scoutObj.transform);
+            else brain.SetPlayer(null);
         }
+
+        Vector2 scoutPos = scoutObj != null ? (Vector2)scoutObj.transform.position : GetScoutPosition();
+        bool scoutInShelter = IsScoutInsideShelterZone(scoutPos);
+        bool scoutNearShelter = IsScoutNearShelterZone(scoutPos);
+        bool scoutShelterProtected = scoutInShelter || scoutNearShelter;
+        if (scoutShelterProtected) scoutShelterBlockUntil = Time.time + Mathf.Max(0.1f, shelterScoutCooldownSeconds);
+        bool scoutShelterBlocked = Time.time < scoutShelterBlockUntil;
+        Vector2 protectedShelterCenter = Vector2.zero;
+        bool hasProtectedShelterCenter = scoutShelterProtected;
+        if (hasProtectedShelterCenter)
+        {
+            hasProtectedShelterCenter = TryGetProtectedShelterCenter(scoutPos, out protectedShelterCenter);
+        }
+
+        if (brain != null)
+        {
+            if (scoutObj != null && !scoutShelterBlocked) brain.SetPlayer(scoutObj.transform);
+            else brain.SetPlayer(null);
+        }
+        if (scoutShelterBlocked)
+        {
+            ClearShelterPursuitState();
+        }
+
+        // Hard shelter safety: wolf should not stay inside shelter area.
+        if (TryGetContainingShelterCenter(transform.position, out Vector2 shelterCenter))
+        {
+            avoidingShelter = true;
+            Vector2 away = ((Vector2)transform.position - shelterCenter).normalized;
+            if (away.sqrMagnitude < 0.0001f) away = Vector2.right;
+            Vector2 target = (Vector2)transform.position + away * Mathf.Max(1f, catchRange + shelterSafetyPadding);
+            ForcePatrolFacing(away, target);
+            transform.position = Vector2.MoveTowards(transform.position, target, moveSpeed * Time.deltaTime);
+            BeginShelterDisengage(GetScoutPosition(), shelterCenter);
+            return;
+        }
+        if (hasProtectedShelterCenter
+            && Vector2.Distance(transform.position, protectedShelterCenter) < Mathf.Max(0.5f, shelterOuterAvoidRadius))
+        {
+            avoidingShelter = true;
+            Vector2 away = ((Vector2)transform.position - protectedShelterCenter).normalized;
+            if (away.sqrMagnitude < 0.0001f) away = Vector2.right;
+            Vector2 target = protectedShelterCenter + away * Mathf.Max(1f, shelterOuterAvoidRadius + shelterSafetyPadding);
+            ForcePatrolFacing(away, target);
+            transform.position = Vector2.MoveTowards(transform.position, target, moveSpeed * Time.deltaTime);
+            BeginShelterDisengage(scoutPos, protectedShelterCenter);
+            return;
+        }
+        if (Time.time < shelterDisengageUntil)
+        {
+            avoidingShelter = false;
+            if (!hasShelterDisengageTarget || Vector2.Distance(transform.position, shelterDisengageTarget) < 0.25f)
+            {
+                shelterDisengageTarget = PickRandomPatrolTarget();
+                hasShelterDisengageTarget = true;
+            }
+            Vector2 patrolDir = (shelterDisengageTarget - (Vector2)transform.position).normalized;
+            if (patrolDir.sqrMagnitude < 0.0001f) patrolDir = Vector2.right;
+            ForcePatrolFacing(patrolDir, shelterDisengageTarget);
+            transform.position = Vector2.MoveTowards(transform.position, shelterDisengageTarget, moveSpeed * Time.deltaTime);
+            return;
+        }
+        hasShelterDisengageTarget = false;
+        avoidingShelter = false;
 
         brain?.Tick(Time.deltaTime);
 
@@ -375,6 +458,11 @@ public class WolfAI : MonoBehaviour
         if (gameManager != null && gameManager.IsHelicopterExtractionActive)
         {
             // During active extraction lock, ignore catch overlap so rescue can complete.
+            return;
+        }
+        if (IsScoutInsideShelterZone())
+        {
+            // Shelter is a safe zone: wolf must not kill the scout there.
             return;
         }
 
@@ -461,5 +549,176 @@ public class WolfAI : MonoBehaviour
         float rad = degrees * Mathf.Deg2Rad;
         float c = Mathf.Cos(rad); float s = Mathf.Sin(rad);
         return new Vector2(v.x * c - v.y * s, v.x * s + v.y * c);
+    }
+
+    private bool IsScoutInsideShelterZone()
+    {
+        Vector2 scoutPos = GetScoutPosition();
+        if (float.IsNaN(scoutPos.x)) return false;
+        return IsScoutInsideShelterZone(scoutPos);
+    }
+
+    private bool IsScoutInsideShelterZone(Vector2 scoutPos)
+    {
+        if (float.IsNaN(scoutPos.x)) return false;
+        return IsPointInsideShelterZone(scoutPos);
+    }
+
+    private bool IsScoutNearShelterZone(Vector2 scoutPos)
+    {
+        if (float.IsNaN(scoutPos.x)) return false;
+        if (!TryGetNearestShelterCenter(scoutPos, out _, out float d)) return false;
+        return d <= Mathf.Max(0.1f, scoutShelterBufferRadius);
+    }
+
+    private Vector2 GetScoutPosition()
+    {
+        GameObject scout = GameObject.FindGameObjectWithTag("Player");
+        if (scout == null) return new Vector2(float.NaN, float.NaN);
+        return scout.transform.position;
+    }
+
+    private bool IsPointInsideShelterZone(Vector2 point)
+    {
+        try
+        {
+            GameObject[] shelters = GameObject.FindGameObjectsWithTag("Shelter");
+            for (int i = 0; i < shelters.Length; i++)
+            {
+                GameObject shelter = shelters[i];
+                if (shelter == null || !shelter.activeInHierarchy) continue;
+
+                if (IsPointInsideShelter(point, shelter)) return true;
+            }
+        }
+        catch (UnityException)
+        {
+            // Shelter tag might not exist in some scenes.
+        }
+        return false;
+    }
+
+    private bool TryGetContainingShelterCenter(Vector2 point, out Vector2 center)
+    {
+        center = Vector2.zero;
+        try
+        {
+            GameObject[] shelters = GameObject.FindGameObjectsWithTag("Shelter");
+            for (int i = 0; i < shelters.Length; i++)
+            {
+                GameObject shelter = shelters[i];
+                if (shelter == null || !shelter.activeInHierarchy) continue;
+                if (!IsPointInsideShelter(point, shelter)) continue;
+                center = shelter.transform.position;
+                return true;
+            }
+        }
+        catch (UnityException)
+        {
+            // Shelter tag might not exist in some scenes.
+        }
+        return false;
+    }
+
+    private bool IsPointInsideShelter(Vector2 point, GameObject shelter)
+    {
+        Collider2D col = shelter.GetComponent<Collider2D>();
+        if (col != null)
+        {
+            Bounds b = col.bounds;
+            b.Expand(new Vector3(shelterSafetyPadding * 2f, shelterSafetyPadding * 2f, 0f));
+            return b.Contains(point);
+        }
+
+        float radius = Mathf.Max(0.1f, shelterFallbackRadius + shelterSafetyPadding);
+        return Vector2.Distance(point, shelter.transform.position) <= radius;
+    }
+
+    private bool TryGetNearestShelterCenter(Vector2 point, out Vector2 center, out float distance)
+    {
+        center = Vector2.zero;
+        distance = float.MaxValue;
+        bool found = false;
+        try
+        {
+            GameObject[] shelters = GameObject.FindGameObjectsWithTag("Shelter");
+            for (int i = 0; i < shelters.Length; i++)
+            {
+                GameObject shelter = shelters[i];
+                if (shelter == null || !shelter.activeInHierarchy) continue;
+                float d = Vector2.Distance(point, shelter.transform.position);
+                if (d < distance)
+                {
+                    distance = d;
+                    center = shelter.transform.position;
+                    found = true;
+                }
+            }
+        }
+        catch (UnityException)
+        {
+            // Shelter tag might not exist in some scenes.
+        }
+        return found;
+    }
+
+    private bool TryGetProtectedShelterCenter(Vector2 scoutPos, out Vector2 center)
+    {
+        if (TryGetContainingShelterCenter(scoutPos, out center)) return true;
+        if (IsScoutNearShelterZone(scoutPos) && TryGetNearestShelterCenter(scoutPos, out center, out _)) return true;
+        center = Vector2.zero;
+        return false;
+    }
+
+    private void ClearShelterPursuitState()
+    {
+        if (brainState == null) return;
+        brainState.HasLastSeen = false;
+        if (brainState.ModeLabel == "Chase" || brainState.ModeLabel == "Investigate" || brainState.ModeLabel == "Catch")
+        {
+            brainState.ModeLabel = "Roam";
+            brainState.CurrentTarget = transform.position;
+        }
+    }
+
+    private void BeginShelterDisengage(Vector2 scoutPos, Vector2 shelterCenter)
+    {
+        if (float.IsNaN(scoutPos.x)) return;
+        shelterDisengageUntil = Time.time + Mathf.Max(0.2f, shelterAvoidDisengageSeconds);
+
+        Vector2 away = ((Vector2)transform.position - shelterCenter).normalized;
+        if (away.sqrMagnitude < 0.0001f)
+        {
+            away = ((Vector2)transform.position - scoutPos).normalized;
+        }
+        if (away.sqrMagnitude < 0.0001f) away = Random.insideUnitCircle.normalized;
+        if (away.sqrMagnitude < 0.0001f) away = Vector2.right;
+
+        float retreatDistance = Mathf.Max(2.6f, catchRange + shelterSafetyPadding + 1.8f);
+        shelterDisengageTarget = ClampToWorld((Vector2)transform.position + away * retreatDistance);
+        hasShelterDisengageTarget = true;
+    }
+
+    private Vector2 PickRandomPatrolTarget()
+    {
+        Vector2 p = new Vector2(Random.Range(minX, maxX), Random.Range(minY, maxY));
+        return ClampToWorld(p);
+    }
+
+    private Vector2 ClampToWorld(Vector2 p)
+    {
+        return new Vector2(
+            Mathf.Clamp(p.x, minX, maxX),
+            Mathf.Clamp(p.y, minY, maxY));
+    }
+
+    private void ForcePatrolFacing(Vector2 facingDir, Vector2 patrolTarget)
+    {
+        if (brainState == null) return;
+        Vector2 dir = facingDir.sqrMagnitude > 0.0001f ? facingDir.normalized : Vector2.right;
+        brainState.Facing = dir;
+        brainState.ModeLabel = "Roam";
+        brainState.HasLastSeen = false;
+        brainState.CurrentTarget = patrolTarget;
     }
 }

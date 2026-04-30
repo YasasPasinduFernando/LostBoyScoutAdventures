@@ -40,6 +40,11 @@ namespace LostBoyScout.AI
         public float nightSpeedMultiplier    = 0.9f;
         public float lowEnergyThreshold      = 30f;
         public float lowEnergySpeedMultiplier = 0.7f;
+        public float energyRestStartThreshold = 50f;
+        public float energyRestStopThreshold  = 75f;
+        public float energyEmergencyRestThreshold = 28f;
+        public float energyEmergencyRestStopThreshold = 45f;
+        public float energyRestCriticalStatFloor = 24f;
 
         public float dangerRange         = 4f;
         public float criticalDangerRange = 2f;
@@ -51,6 +56,12 @@ namespace LostBoyScout.AI
         public float fleeArrivedSlack        = 1.75f;
 
         public float exitDetectRange    = 8f;
+        /// <summary>
+        /// When stats are safe, allow committing to a known/sensed exit
+        /// from farther than immediate detect range. Helps avoid cases
+        /// where the scout keeps exploring despite a nearby obvious exit.
+        /// </summary>
+        public float exitCommitRangeWhenSafe = 18f;
         /// <summary>
         /// In an active survival crisis, if no exit is currently visible
         /// or remembered, scout may globally probe the nearest Exit and
@@ -175,6 +186,7 @@ namespace LostBoyScout.AI
         private Vector2 cachedFleeTarget;
         private float   fleeRetargetCooldown;
         private Vector2 fleeCachedFromWolfPos;
+        private bool    energyRestActive;
 
         // Tracks the wolf transform (for separation and caching).
         private Transform lastWolfTr;
@@ -338,6 +350,13 @@ namespace LostBoyScout.AI
                 new ConditionLeaf("ShouldGoToExit", CondShouldGoToExit),
                 new ActionLeaf   ("MoveToExit",     ActMoveToExit));
 
+            // ---- When wolf is near and shelter is close, prioritize shelter ----
+            BTNode dangerShelterEscapeSeq = new Sequence(
+                "DangerShelterEscape",
+                new ConditionLeaf("WolfInDangerRange", CondWolfInDangerRange),
+                new ConditionLeaf("ShelterInEmergencyRange", CondShelterInEmergencyRange),
+                new ActionLeaf("MoveToEmergencyShelter", ActMoveToEmergencyShelter));
+
             // ---- Normal danger: wolf in dangerRange ----
             BTNode dangerSeq = new Sequence(
                 "Danger",
@@ -396,6 +415,11 @@ namespace LostBoyScout.AI
                     new ActionLeaf("SeekEmergencyWater", () => ActMoveToEmergencyGlobalTag("Water", "SearchWater", fullMap: false)),
                     new ActionLeaf("SeekExplore-W",    () => ActCrisisWander("Water low - searching for water"))));
 
+            BTNode recoverEnergySeq = new Sequence(
+                "RecoverEnergy",
+                new ConditionLeaf("NeedEnergyRecovery", CondNeedEnergyRecovery),
+                new ActionLeaf("WaitRecoverEnergy", ActRecoverEnergy));
+
             // ---- Shelter (only if not in a survival crisis) ----
             BTNode shelterSeq = new Sequence(
                 "Shelter",
@@ -412,15 +436,17 @@ namespace LostBoyScout.AI
 
             // Priority order:
             //   1. CriticalDanger  - wolf in kill range
-            //   2. HelicopterRescue - RNG committed: pickup / hold (beats exit)
-            //   3. GoToExit
-            //   4. Danger          - medium wolf range
-            //   5. HungerCrisis    - starving, full aggression
-            //   6. WaterCrisis     - dehydrated, full aggression
-            //   7. HungerSeek      - proactive eating (opportunistic)
-            //   8. WaterSeek       - proactive drinking (opportunistic)
-            //   9. Shelter         - night/rain comfort (not during crisis)
-            //   10. Wander         - default
+            //   2. GoToExit        - keep normal win path available even when rescue is on
+            //   3. HelicopterRescue - RNG committed: pickup / hold
+            //   4. DangerShelterEscape - wolf near + shelter in range
+            //   5. Danger          - medium wolf range
+            //   6. HungerCrisis    - starving, full aggression
+            //   7. WaterCrisis     - dehydrated, full aggression
+            //   8. RecoverEnergy   - low-energy brief recovery stop
+            //   9. HungerSeek      - proactive eating (opportunistic)
+            //   10. WaterSeek      - proactive drinking (opportunistic)
+            //   11. Shelter        - night/rain comfort (not during crisis)
+            //   12. Wander         - default
             //
             // Both crises rank above both seeks so e.g. a water crisis
             // preempts a hunger seek. Both seeks rank above shelter so
@@ -428,8 +454,9 @@ namespace LostBoyScout.AI
             // what matches real survival priorities.
             return new Selector(
                 "Root",
-                criticalSeq, helicopterCommittedSeq, exitSeq, dangerSeq,
+                criticalSeq, exitSeq, helicopterCommittedSeq, dangerShelterEscapeSeq, dangerSeq,
                 hungerCrisisSeq, waterCrisisSeq,
+                recoverEnergySeq,
                 hungerSeekSeq,   waterSeekSeq,
                 shelterSeq,
                 wanderAct);
@@ -542,9 +569,13 @@ namespace LostBoyScout.AI
                 return false;
             }
 
-            if (exitDist > cfg.exitDetectRange)
+            bool statsSafe = CondStatsSafe();
+            float commitRange = statsSafe
+                ? Mathf.Max(cfg.exitDetectRange, cfg.exitCommitRangeWhenSafe)
+                : cfg.exitDetectRange;
+            if (exitDist > commitRange)
             {
-                state.ExitDecision = "Exit too far (" + exitDist.ToString("F1") + "u)";
+                state.ExitDecision = "Exit too far (" + exitDist.ToString("F1") + "u > " + commitRange.ToString("F1") + "u)";
                 return false;
             }
 
@@ -594,7 +625,7 @@ namespace LostBoyScout.AI
                 return false;
             }
 
-            if (!CondStatsSafe())
+            if (!statsSafe)
             {
                 state.ExitDecision = "Exit ignored - stats not safe";
                 return false;
@@ -615,6 +646,65 @@ namespace LostBoyScout.AI
         private bool CondWaterCrisis()  { return owner != null && owner.water  < cfg.waterLowThreshold;  }
         private bool CondHungerSeek()   { return owner != null && owner.hunger < cfg.hungerSeekThreshold; }
         private bool CondWaterSeek()    { return owner != null && owner.water  < cfg.waterSeekThreshold;  }
+        private bool CondNeedEnergyRecovery()
+        {
+            if (owner == null) return false;
+            if (IsWolfDangerActive())
+            {
+                energyRestActive = false;
+                return false;
+            }
+
+            float start = Mathf.Clamp(cfg.energyRestStartThreshold, 1f, 95f);
+            float stop = Mathf.Clamp(cfg.energyRestStopThreshold, start + 1f, 100f);
+            float emergencyStart = Mathf.Clamp(cfg.energyEmergencyRestThreshold, 1f, start);
+            float emergencyStop = Mathf.Clamp(cfg.energyEmergencyRestStopThreshold, emergencyStart + 1f, stop);
+            float statFloor = Mathf.Clamp(cfg.energyRestCriticalStatFloor, 1f, Mathf.Min(cfg.hungerLowThreshold, cfg.waterLowThreshold) - 1f);
+            bool survivalCrisis = CondHungerCrisis() || CondWaterCrisis();
+            bool statsCanWait = owner.hunger > statFloor && owner.water > statFloor;
+
+            if (energyRestActive)
+            {
+                if (survivalCrisis)
+                {
+                    if (!statsCanWait || owner.energy >= emergencyStop)
+                    {
+                        energyRestActive = false;
+                        return false;
+                    }
+                    return true;
+                }
+
+                return owner.energy < stop;
+            }
+
+            if (survivalCrisis)
+            {
+                if (statsCanWait && owner.energy <= emergencyStart)
+                {
+                    energyRestActive = true;
+                    return true;
+                }
+                return false;
+            }
+
+            if (owner.energy <= start)
+            {
+                energyRestActive = true;
+                return true;
+            }
+            return false;
+        }
+
+        private bool CondShelterInEmergencyRange()
+        {
+            // In survival crisis, do not divert to shelter; keep hunting
+            // food/water (or lifeline exit) to prevent starvation loops.
+            if (CondHungerCrisis() || CondWaterCrisis()) return false;
+
+            if (!TryGetEmergencyShelterTarget(out _, out float dist, out _, out _)) return false;
+            return dist <= cfg.exitDetectRange;
+        }
 
         private bool HasReachableResourceRoute(string tag)
         {
@@ -714,6 +804,17 @@ namespace LostBoyScout.AI
                 {
                     pos       = ve.position;
                     visibleTr = ve;
+                    dist      = Vector2.Distance(selfTr.position, pos);
+                    return;
+                }
+
+                // Fallback to broader sensing (vision + smell/proximity)
+                // so exits are not missed when strict visibility flickers.
+                Transform se = perception.FindNearestSensedWithTag("Exit");
+                if (se != null)
+                {
+                    pos       = se.position;
+                    visibleTr = se;
                     dist      = Vector2.Distance(selfTr.position, pos);
                     return;
                 }
@@ -950,6 +1051,7 @@ namespace LostBoyScout.AI
         private NodeStatus ActMoveToExit()
         {
             ClearResourceCommit();
+            energyRestActive = false;
             GetExitTarget(out Vector2 pos, out _, out Transform ve, out bool fromMemory);
 
             state.StateLabel = "GoToExit";
@@ -959,6 +1061,44 @@ namespace LostBoyScout.AI
             state.TargetName = fromMemory ? "Exit (remembered)" : (ve != null ? ve.name : "Exit");
 
             steering.MoveTowards(pos, EffectiveSpeed(), Time.deltaTime, cfg.arriveDistance);
+            return NodeStatus.Running;
+        }
+
+        private NodeStatus ActMoveToEmergencyShelter()
+        {
+            if (!TryGetEmergencyShelterTarget(out Vector2 pos, out _, out Transform visibleShelter, out bool fromMemory))
+                return NodeStatus.Failure;
+
+            ClearResourceCommit();
+            state.StateLabel = "GoToShelter";
+            state.Reason = "Wolf nearby - taking shelter";
+            state.TargetName = fromMemory ? "Shelter @ memory" : (visibleShelter != null ? visibleShelter.name : "Shelter");
+
+            steering.MoveTowards(pos, EffectiveSpeed(), Time.deltaTime, cfg.arriveDistance);
+            return NodeStatus.Running;
+        }
+
+        private NodeStatus ActRecoverEnergy()
+        {
+            if (owner == null) return NodeStatus.Failure;
+
+            energyRestActive = true;
+            state.StateLabel = "RecoverEnergy";
+            state.Reason = "Low energy - waiting to recover";
+            state.TargetName = "Current position";
+            steering.MoveTowards(selfTr.position, EffectiveSpeed(), Time.deltaTime, cfg.arriveDistance);
+
+            float stop = Mathf.Clamp(cfg.energyRestStopThreshold, cfg.energyRestStartThreshold + 1f, 100f);
+            if (CondHungerCrisis() || CondWaterCrisis())
+            {
+                stop = Mathf.Clamp(cfg.energyEmergencyRestStopThreshold, cfg.energyEmergencyRestThreshold + 1f, stop);
+            }
+            if (owner.energy >= stop)
+            {
+                energyRestActive = false;
+                return NodeStatus.Success;
+            }
+
             return NodeStatus.Running;
         }
 
@@ -1096,6 +1236,36 @@ namespace LostBoyScout.AI
 
             steering.MoveTowards(pos, EffectiveSpeed(), Time.deltaTime, cfg.arriveDistance);
             return NodeStatus.Running;
+        }
+
+        private bool TryGetEmergencyShelterTarget(out Vector2 pos, out float dist, out Transform visibleTr, out bool fromMemory)
+        {
+            pos = Vector2.zero;
+            dist = Mathf.Infinity;
+            visibleTr = null;
+            fromMemory = false;
+
+            if (perception != null)
+            {
+                Transform visible = perception.FindNearestDetectableResourceWithTag("Shelter");
+                if (visible != null)
+                {
+                    pos = visible.position;
+                    dist = Vector2.Distance(selfTr.position, pos);
+                    visibleTr = visible;
+                    return true;
+                }
+            }
+
+            if (memory != null && memory.TryGetNearest(memory.knownShelters, selfTr.position, out Vector2 remembered))
+            {
+                pos = remembered;
+                dist = Vector2.Distance(selfTr.position, pos);
+                fromMemory = true;
+                return true;
+            }
+
+            return false;
         }
 
         /// <summary>
