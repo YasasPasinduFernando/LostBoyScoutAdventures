@@ -57,6 +57,8 @@ public class MainMenuPauseController : MonoBehaviour
     private GameDifficulty selectedDifficulty = GameDifficulty.Normal;
     private bool selectedAutoRescue = true;
     private bool selectedDebugMode = false;
+    private bool selectedAutoFoodWaterAi = true;
+    private bool selectedFixedEnergyLevel = false;
     private ScoutAI scoutAI;
     private GameManager gameManager;
 
@@ -67,6 +69,8 @@ public class MainMenuPauseController : MonoBehaviour
     private static GameDifficulty pendingRestartDifficulty = GameDifficulty.Normal;
     private static bool pendingRestartAutoRescue = true;
     private static bool pendingRestartDebugMode = false;
+    private static bool pendingRestartAutoFoodWaterAi = true;
+    private static bool pendingRestartFixedEnergyLevel = false;
     private static bool globalDebugModeEnabled = false;
 
     public static bool IsDebugModeEnabledGlobal() => globalDebugModeEnabled;
@@ -88,6 +92,8 @@ public class MainMenuPauseController : MonoBehaviour
             selectedDifficulty = pendingRestartDifficulty;
             selectedAutoRescue = pendingRestartAutoRescue;
             selectedDebugMode = pendingRestartDebugMode;
+            selectedAutoFoodWaterAi = pendingRestartAutoFoodWaterAi;
+            selectedFixedEnergyLevel = pendingRestartFixedEnergyLevel;
             hasPendingRestartMode = false;
             StartGameInternal();
             return;
@@ -100,11 +106,15 @@ public class MainMenuPauseController : MonoBehaviour
             selectedDifficulty = pendingRestartDifficulty;
             selectedAutoRescue = pendingRestartAutoRescue;
             selectedDebugMode = pendingRestartDebugMode;
+            selectedAutoFoodWaterAi = pendingRestartAutoFoodWaterAi;
+            selectedFixedEnergyLevel = pendingRestartFixedEnergyLevel;
             hasPendingShowMainMenu = false;
             RefreshLevelToggleVisuals();
             RefreshDifficultyToggleVisuals();
             RefreshAutoRescueVisuals();
             RefreshDebugModeVisuals();
+            RefreshAutoFoodWaterAiVisuals();
+            RefreshFixedEnergyLevelVisuals();
         }
 
         ShowMainMenu();
@@ -173,6 +183,8 @@ public class MainMenuPauseController : MonoBehaviour
             pendingRestartDifficulty = selectedDifficulty;
             pendingRestartAutoRescue = selectedAutoRescue;
             pendingRestartDebugMode = selectedDebugMode;
+            pendingRestartAutoFoodWaterAi = selectedAutoFoodWaterAi;
+            pendingRestartFixedEnergyLevel = selectedFixedEnergyLevel;
             hasPendingRestartMode = true;
             Time.timeScale = 1f;
             SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
@@ -192,6 +204,8 @@ public class MainMenuPauseController : MonoBehaviour
         ApplySelectedDifficulty();
         ApplySelectedAutoRescue();
         ApplySelectedDebugMode();
+        ApplySelectedAutoFoodWaterAi();
+        ApplySelectedFixedEnergyLevel();
         ApplySelectedControlMode();
 
         if (mainMenuPanel != null) mainMenuPanel.SetActive(false);
@@ -206,6 +220,8 @@ public class MainMenuPauseController : MonoBehaviour
         pendingRestartDifficulty = selectedDifficulty;
         pendingRestartAutoRescue = selectedAutoRescue;
         pendingRestartDebugMode = selectedDebugMode;
+        pendingRestartAutoFoodWaterAi = selectedAutoFoodWaterAi;
+        pendingRestartFixedEnergyLevel = selectedFixedEnergyLevel;
         hasPendingRestartMode = true;
     }
 
@@ -236,6 +252,7 @@ public class MainMenuPauseController : MonoBehaviour
         if (scoutAI != null) scoutAI.SetManualPlayerControl(false);
         if (pauseMenuPanel != null) pauseMenuPanel.SetActive(false);
         if (mainMenuPanel != null) mainMenuPanel.SetActive(true);
+        ShowPrimaryMenu();
     }
 
     /// <summary>
@@ -251,6 +268,8 @@ public class MainMenuPauseController : MonoBehaviour
         pendingRestartDifficulty = selectedDifficulty;
         pendingRestartAutoRescue = selectedAutoRescue;
         pendingRestartDebugMode = selectedDebugMode;
+        pendingRestartAutoFoodWaterAi = selectedAutoFoodWaterAi;
+        pendingRestartFixedEnergyLevel = selectedFixedEnergyLevel;
         hasPendingRestartMode = false;
         hasPendingShowMainMenu = true;
         Time.timeScale = 1f;
@@ -283,6 +302,7 @@ public class MainMenuPauseController : MonoBehaviour
 
         if (mainMenuPanel != null) mainMenuPanel.SetActive(true);
         if (pauseMenuPanel != null) pauseMenuPanel.SetActive(false);
+        ShowPrimaryMenu();
         Time.timeScale = 0f;
     }
 
@@ -324,31 +344,63 @@ public class MainMenuPauseController : MonoBehaviour
     private Button hardButton;
     private Button autoRescueButton;
     private Button debugModeButton;
+    private Button autoFoodWaterAiButton;
+    private Button fixedEnergyLevelButton;
+    private Transform mainMenuPrimaryGroup;
+    private Transform mainMenuOptionsGroup;
 
     private void EnsureMainMenuButtons()
     {
-        Transform card = EnsureMenuCard(mainMenuPanel.transform, "MainMenuCard", new Vector2(540f, 820f));
+        Transform card = EnsureMenuCard(mainMenuPanel.transform, "MainMenuCard", new Vector2(540f, 1000f));
         EnsureTitle(card, "MainTitle", "LOST BOY SCOUT", new Vector2(0f, 230f), 52);
         EnsureSubtitle(card, "MainSubtitle", "Adventure Survival", new Vector2(0f, 184f), 22, new Color(1f, 0.86f, 0.45f, 1f));
-        EnsureSectionLabel(card, "LevelLabel", "SELECT LEVEL", new Vector2(0f, 148f));
-        EnsureLevelToggleButtons(card, new Vector2(0f, 102f));
-        EnsureSectionLabel(card, "DifficultyLabel", "DIFFICULTY", new Vector2(0f, 52f));
-        EnsureDifficultyToggleButtons(card, new Vector2(0f, 6f));
-        EnsureSectionLabel(card, "AutoRescueLabel", "AUTO RESCUE", new Vector2(0f, -58f));
-        EnsureAutoRescueToggleButton(card, new Vector2(0f, -102f));
-        EnsureSectionLabel(card, "DebugModeLabel", "DEBUG PANEL", new Vector2(0f, -156f));
-        EnsureDebugModeToggleButton(card, new Vector2(0f, -200f));
-        EnsureSectionLabel(card, "ModeLabel", "PLAY MODE", new Vector2(0f, -254f));
-        EnsureMainMenuButton(card, "PlayButton", "PLAY (AI)", new Vector2(0f, -308f), StartGameAI, new Color(0.18f, 0.6f, 0.32f, 0.97f));
-        EnsureMainMenuButton(card, "ManualPlayButton", "MANUAL PLAY", new Vector2(0f, -382f), StartGameManual, new Color(0.16f, 0.42f, 0.78f, 0.97f));
+        mainMenuPrimaryGroup = EnsureMenuGroup(card, "MainMenuPrimaryGroup");
+        mainMenuOptionsGroup = EnsureMenuGroup(card, "MainMenuOptionsGroup");
+
+        EnsureSectionLabel(mainMenuPrimaryGroup, "LevelLabel", "SELECT LEVEL", new Vector2(0f, 148f));
+        EnsureLevelToggleButtons(mainMenuPrimaryGroup, new Vector2(0f, 102f));
+        EnsureSectionLabel(mainMenuPrimaryGroup, "ModeLabel", "PLAY MODE", new Vector2(0f, 12f));
+        EnsureMainMenuButton(mainMenuPrimaryGroup, "PlayButton", "PLAY (AI)", new Vector2(0f, -42f), StartGameAI, new Color(0.18f, 0.6f, 0.32f, 0.97f));
+        EnsureMainMenuButton(mainMenuPrimaryGroup, "ManualPlayButton", "MANUAL PLAY", new Vector2(0f, -116f), StartGameManual, new Color(0.16f, 0.42f, 0.78f, 0.97f));
+        EnsureMainMenuButton(mainMenuPrimaryGroup, "OptionsButton", "OPTIONS", new Vector2(0f, -190f), ShowOptionsMenu, new Color(0.34f, 0.32f, 0.62f, 0.97f));
+        EnsureSectionLabel(mainMenuOptionsGroup, "OptionsTitleLabel", "OPTIONS", new Vector2(0f, 140f));
+        EnsureSectionLabel(mainMenuOptionsGroup, "DifficultyLabel", "DIFFICULTY", new Vector2(0f, 72f));
+        EnsureDifficultyToggleButtons(mainMenuOptionsGroup, new Vector2(0f, 26f));
+        EnsureSectionLabel(mainMenuOptionsGroup, "AutoRescueLabel", "AUTO RESCUE", new Vector2(0f, -36f));
+        EnsureAutoRescueToggleButton(mainMenuOptionsGroup, new Vector2(0f, -82f));
+        EnsureSectionLabel(mainMenuOptionsGroup, "AutoFoodWaterAiLabel", "AUTO FOOD+WATER", new Vector2(0f, -138f));
+        EnsureAutoFoodWaterAiToggleButton(mainMenuOptionsGroup, new Vector2(0f, -184f));
+        EnsureSectionLabel(mainMenuOptionsGroup, "FixedEnergyLevelLabel", "FIX ENERGY LEVEL", new Vector2(0f, -238f));
+        EnsureFixedEnergyLevelToggleButton(mainMenuOptionsGroup, new Vector2(0f, -284f));
+        EnsureSectionLabel(mainMenuOptionsGroup, "DebugModeLabel", "DEBUG PANEL", new Vector2(0f, -338f));
+        EnsureDebugModeToggleButton(mainMenuOptionsGroup, new Vector2(0f, -384f));
+        EnsureMainMenuButton(mainMenuOptionsGroup, "BackButton", "BACK", new Vector2(0f, -458f), ShowPrimaryMenu, new Color(0.16f, 0.42f, 0.78f, 0.97f));
         if (showQuitButton)
         {
-            EnsureMainMenuButton(card, "QuitButton", "QUIT", new Vector2(0f, -450f), QuitGame, new Color(0.55f, 0.18f, 0.2f, 0.97f));
+            EnsureMainMenuButton(mainMenuPrimaryGroup, "QuitButton", "QUIT", new Vector2(0f, -264f), QuitGame, new Color(0.55f, 0.18f, 0.2f, 0.97f));
         }
+        ShowPrimaryMenu();
         RefreshLevelToggleVisuals();
         RefreshDifficultyToggleVisuals();
         RefreshAutoRescueVisuals();
+        RefreshAutoFoodWaterAiVisuals();
+        RefreshFixedEnergyLevelVisuals();
         RefreshDebugModeVisuals();
+    }
+
+    private static Transform EnsureMenuGroup(Transform parent, string name)
+    {
+        Transform existing = parent.Find(name);
+        GameObject obj = existing != null ? existing.gameObject : new GameObject(name, typeof(RectTransform));
+        if (existing == null) obj.transform.SetParent(parent, false);
+
+        RectTransform rect = obj.GetComponent<RectTransform>();
+        rect.anchorMin = new Vector2(0.5f, 0.5f);
+        rect.anchorMax = new Vector2(0.5f, 0.5f);
+        rect.pivot = new Vector2(0.5f, 0.5f);
+        rect.anchoredPosition = Vector2.zero;
+        rect.sizeDelta = new Vector2(540f, 940f);
+        return obj.transform;
     }
 
     private static Transform EnsureMenuCard(Transform parent, string name, Vector2 size)
@@ -436,7 +488,7 @@ public class MainMenuPauseController : MonoBehaviour
         text.color = new Color(0.78f, 0.86f, 0.95f, 0.85f);
     }
 
-    private void EnsureMainMenuButton(Transform parent, string name, string textValue, Vector2 pos, UnityEngine.Events.UnityAction action, Color color)
+    private Button EnsureMainMenuButton(Transform parent, string name, string textValue, Vector2 pos, UnityEngine.Events.UnityAction action, Color color)
     {
         Transform existing = parent.Find(name);
         GameObject btnObj = existing != null ? existing.gameObject : new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
@@ -485,6 +537,8 @@ public class MainMenuPauseController : MonoBehaviour
         label.alignment = TextAnchor.MiddleCenter;
         label.color = Color.white;
         label.fontStyle = FontStyle.Bold;
+
+        return btn;
     }
 
     private void EnsureLevelToggleButtons(Transform parent, Vector2 center)
@@ -591,6 +645,28 @@ public class MainMenuPauseController : MonoBehaviour
         if (rect != null) rect.sizeDelta = new Vector2(360f, 56f);
     }
 
+    private void EnsureAutoFoodWaterAiToggleButton(Transform parent, Vector2 pos)
+    {
+        autoFoodWaterAiButton = EnsureLevelButton(parent, "AutoFoodWaterAiButton", "AUTO FOOD+WATER: ON", pos, () =>
+        {
+            selectedAutoFoodWaterAi = !selectedAutoFoodWaterAi;
+            RefreshAutoFoodWaterAiVisuals();
+        });
+        RectTransform rect = autoFoodWaterAiButton.GetComponent<RectTransform>();
+        if (rect != null) rect.sizeDelta = new Vector2(360f, 56f);
+    }
+
+    private void EnsureFixedEnergyLevelToggleButton(Transform parent, Vector2 pos)
+    {
+        fixedEnergyLevelButton = EnsureLevelButton(parent, "FixedEnergyLevelButton", "FIX ENERGY: OFF", pos, () =>
+        {
+            selectedFixedEnergyLevel = !selectedFixedEnergyLevel;
+            RefreshFixedEnergyLevelVisuals();
+        });
+        RectTransform rect = fixedEnergyLevelButton.GetComponent<RectTransform>();
+        if (rect != null) rect.sizeDelta = new Vector2(360f, 56f);
+    }
+
     private void RefreshLevelToggleVisuals()
     {
         Color active = new Color(0.95f, 0.55f, 0.12f, 1f);
@@ -662,6 +738,44 @@ public class MainMenuPauseController : MonoBehaviour
         if (textTr == null) return;
         Text label = textTr.GetComponent<Text>();
         if (label != null) label.text = selectedDebugMode ? "DEBUG MODE: ON" : "DEBUG MODE: OFF";
+    }
+
+    private void RefreshAutoFoodWaterAiVisuals()
+    {
+        if (autoFoodWaterAiButton == null) return;
+        Image img = autoFoodWaterAiButton.GetComponent<Image>();
+        if (img != null)
+        {
+            img.color = selectedAutoFoodWaterAi
+                ? new Color(0.18f, 0.52f, 0.26f, 0.95f)
+                : new Color(0.45f, 0.22f, 0.22f, 0.95f);
+        }
+
+        Transform textTr = autoFoodWaterAiButton.transform.Find("Text");
+        if (textTr == null) return;
+        Text label = textTr.GetComponent<Text>();
+        if (label != null) label.text = selectedAutoFoodWaterAi
+            ? "AUTO FOOD+WATER: ON"
+            : "AUTO FOOD+WATER: OFF";
+    }
+
+    private void RefreshFixedEnergyLevelVisuals()
+    {
+        if (fixedEnergyLevelButton == null) return;
+        Image img = fixedEnergyLevelButton.GetComponent<Image>();
+        if (img != null)
+        {
+            img.color = selectedFixedEnergyLevel
+                ? new Color(0.18f, 0.52f, 0.26f, 0.95f)
+                : new Color(0.45f, 0.22f, 0.22f, 0.95f);
+        }
+
+        Transform textTr = fixedEnergyLevelButton.transform.Find("Text");
+        if (textTr == null) return;
+        Text label = textTr.GetComponent<Text>();
+        if (label != null) label.text = selectedFixedEnergyLevel
+            ? "FIX ENERGY: ON"
+            : "FIX ENERGY: OFF";
     }
 
     private void EnsurePauseMenuButtons()
@@ -763,6 +877,18 @@ public class MainMenuPauseController : MonoBehaviour
         label.color = Color.white;
     }
 
+    private void ShowOptionsMenu()
+    {
+        if (mainMenuPrimaryGroup != null) mainMenuPrimaryGroup.gameObject.SetActive(false);
+        if (mainMenuOptionsGroup != null) mainMenuOptionsGroup.gameObject.SetActive(true);
+    }
+
+    private void ShowPrimaryMenu()
+    {
+        if (mainMenuPrimaryGroup != null) mainMenuPrimaryGroup.gameObject.SetActive(true);
+        if (mainMenuOptionsGroup != null) mainMenuOptionsGroup.gameObject.SetActive(false);
+    }
+
     private void ApplySelectedControlMode()
     {
         if (scoutAI == null) scoutAI = FindFirstObjectByType<ScoutAI>();
@@ -828,6 +954,18 @@ public class MainMenuPauseController : MonoBehaviour
     private void ApplySelectedDebugMode()
     {
         globalDebugModeEnabled = selectedDebugMode;
+    }
+
+    private void ApplySelectedAutoFoodWaterAi()
+    {
+        DemoScenarioController scenarioController = FindFirstObjectByType<DemoScenarioController>();
+        if (scenarioController != null) scenarioController.SetAutoRefillForAllModes(selectedAutoFoodWaterAi);
+    }
+
+    private void ApplySelectedFixedEnergyLevel()
+    {
+        if (scoutAI == null) scoutAI = FindFirstObjectByType<ScoutAI>();
+        if (scoutAI != null) scoutAI.SetFixedEnergyLevelEnabled(selectedFixedEnergyLevel);
     }
 
     private bool IsRoundEndedInGameManager()

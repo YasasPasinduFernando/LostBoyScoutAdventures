@@ -19,6 +19,7 @@ public class DemoScenarioController : MonoBehaviour
 
     [Header("Manual Mode Auto Refill")]
     [SerializeField] private bool autoRefillInManualMode = true;
+    [SerializeField] private bool autoRefillInAiMode = true;
     [SerializeField, Min(0)] private int minFoodPickups = 3;
     [SerializeField, Min(0)] private int minWaterPickups = 3;
     [SerializeField, Min(0.1f)] private float refillCheckInterval = 1f;
@@ -57,15 +58,30 @@ public class DemoScenarioController : MonoBehaviour
 
     private void Update()
     {
-        if (!autoRefillInManualMode) return;
         if (scoutAI == null) scoutAI = FindFirstObjectByType<ScoutAI>();
-        if (scoutAI == null || !scoutAI.IsManualPlayerControl) return;
+        if (scoutAI == null) return;
+
+        bool shouldRefill =
+            (scoutAI.IsManualPlayerControl && autoRefillInManualMode) ||
+            (!scoutAI.IsManualPlayerControl && autoRefillInAiMode);
+        if (!shouldRefill) return;
 
         refillTimer -= Time.deltaTime;
         if (refillTimer > 0f) return;
         refillTimer = refillCheckInterval;
 
         MaintainMinimumPickups();
+    }
+
+    public void SetAutoRefillInAiMode(bool enabled)
+    {
+        autoRefillInAiMode = enabled;
+    }
+
+    public void SetAutoRefillForAllModes(bool enabled)
+    {
+        autoRefillInAiMode = enabled;
+        autoRefillInManualMode = enabled;
     }
 
     public void ToggleExit()

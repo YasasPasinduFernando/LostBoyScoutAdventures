@@ -247,14 +247,14 @@ public class GameManager : MonoBehaviour
     }
 
     /// <summary>
-    /// Pause hunger/water drain whenever the helicopter icon is relevant (unlock wait, pending pickup, or sequence).
+    /// Pause hunger/water drain only while rescue is actually committed:
+    /// pending pickup/hold window or the rescue fly-in sequence.
+    /// Unlock-visible waiting phase should NOT pause survival stats.
     /// </summary>
     public bool IsHelicopterScoutSurvivalPause()
     {
         if (win || lose) return false;
-        if (rescuePendingWin || rescueSequenceRunning) return true;
-        if (helicopterIndicator == null || !helicopterIndicator.activeInHierarchy) return false;
-        return survivalTimer >= rescueUnlockTime;
+        return rescuePendingWin || rescueSequenceRunning;
     }
 
     /// <summary>
@@ -617,6 +617,15 @@ public class GameManager : MonoBehaviour
         {
             environmentAnnouncement.Show(message, color);
         }
+    }
+
+    /// <summary>
+    /// Public helper for scout-side warnings (hunger/water/energy guidance).
+    /// Keeps all temporary announcements routed through one UI presenter.
+    /// </summary>
+    public void ShowScoutWarning(string message, Color color)
+    {
+        ShowEnvironmentAnnouncement(message, color);
     }
 
     private void RefreshEnvironmentWarning()

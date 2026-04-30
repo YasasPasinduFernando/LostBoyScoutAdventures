@@ -45,6 +45,7 @@ public class ScoutAI : MonoBehaviour
         Explore,
         SearchFood,
         SearchWater,
+        RecoverEnergy,
         EscapeDanger,
         GoToShelter,
         GoToExit,
@@ -90,6 +91,12 @@ public class ScoutAI : MonoBehaviour
     [SerializeField] private float hungerDrain = 1.5f;
     [SerializeField] private float waterDrain  = 2.0f;
     [SerializeField] private float energyDrain = 0.5f;
+    [SerializeField, Tooltip("Energy recovered per second while the scout is effectively standing still.")]
+    private float idleEnergyRecoverPerSecond = 3.4f;
+    [SerializeField, Tooltip("Movement speed at or below this is treated as waiting/idle for energy recovery.")]
+    private float idleMovementSpeedThreshold = 0.05f;
+    [SerializeField, Tooltip("Extra energy drained per second at full movement speed. This makes long travel consume energy while true idle can recover it.")]
+    private float movementEnergyDrainPerSecond = 0.18f;
 
     [Header("Weather Modifiers")]
     [SerializeField, Tooltip("Energy drains faster when raining.")]
@@ -129,6 +136,20 @@ public class ScoutAI : MonoBehaviour
     private float lowEnergyThreshold      = 30f;
     [SerializeField, Range(0.2f, 1f), Tooltip("Speed multiplier when exhausted.")]
     private float lowEnergySpeedMultiplier = 0.7f;
+    [SerializeField, Tooltip("If energy drops below this and no urgent danger/survival crisis exists, scout will briefly wait to recover.")]
+    private float energyRestStartThreshold = 50f;
+    [SerializeField, Tooltip("While in recover mode, scout keeps waiting until energy reaches this value.")]
+    private float energyRestStopThreshold = 75f;
+    [SerializeField, Tooltip("Show the keep-idle energy warning below this value in both AI and manual mode.")]
+    private float energyWarningThreshold = 50f;
+    [SerializeField, Tooltip("Hide the low-energy warning after recovering above this value.")]
+    private float energyWarningResetThreshold = 60f;
+    [SerializeField, Tooltip("Emergency rest starts at or below this energy even during hunger/water crisis, unless a wolf is nearby.")]
+    private float energyEmergencyRestThreshold = 28f;
+    [SerializeField, Tooltip("During hunger/water crisis, emergency rest stops here so scout can resume resource search before starving.")]
+    private float energyEmergencyRestStopThreshold = 45f;
+    [SerializeField, Tooltip("If hunger or water drops below this, emergency energy rest is aborted and food/water search resumes.")]
+    private float energyRestCriticalStatFloor = 24f;
 
     // ===============================================================
     // DANGER
@@ -161,6 +182,8 @@ public class ScoutAI : MonoBehaviour
     [Header("Exit")]
     [SerializeField, Tooltip("Scout will commit to Exit if within this range AND stats safe.")]
     private float exitDetectRange = 8f;
+    [SerializeField, Tooltip("When stats are safe, scout can commit to a known/sensed exit from farther away to reduce missed exits on larger maps.")]
+    private float exitCommitRangeWhenSafe = 18f;
 
     [SerializeField, Tooltip("When in a hunger/water crisis, the exit is taken as a survival lifeline if within this range, even if stats are below the safe threshold.")]
     private float exitLifelineRange = 6f;
@@ -239,6 +262,12 @@ public class ScoutAI : MonoBehaviour
     private float nextAIDebugLogTime = 0f;
     private bool aiFileLoggerReady = false;
     private bool manualPlayerControl = false;
+    private bool fixedEnergyLevelEnabled = false;
+    private Vector2 lastStatsSamplePosition;
+    private bool warnedLowHunger;
+    private bool warnedLowWater;
+    private bool warnedLowEnergy;
+    private bool warnedRecoveringEnergy;
 
     public bool IsManualPlayerControl => manualPlayerControl;
 
@@ -256,6 +285,7 @@ public class ScoutAI : MonoBehaviour
         if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
         memory     = GetComponent<ScoutMemory>();
         perception = GetComponent<ScoutPerception>();
+        lastStatsSamplePosition = transform.position;
 
         TryAutoAssignBoundsFromMap();
         SanitizeThresholds();
@@ -279,6 +309,11 @@ public class ScoutAI : MonoBehaviour
             nightSpeedMultiplier    = nightSpeedMultiplier,
             lowEnergyThreshold      = lowEnergyThreshold,
             lowEnergySpeedMultiplier = lowEnergySpeedMultiplier,
+            energyRestStartThreshold = energyRestStartThreshold,
+            energyRestStopThreshold  = energyRestStopThreshold,
+            energyEmergencyRestThreshold = energyEmergencyRestThreshold,
+            energyEmergencyRestStopThreshold = energyEmergencyRestStopThreshold,
+            energyRestCriticalStatFloor = energyRestCriticalStatFloor,
 
             dangerRange         = dangerRange,
             criticalDangerRange = criticalDangerRange,
@@ -290,6 +325,7 @@ public class ScoutAI : MonoBehaviour
             fleeArrivedSlack        = fleeArrivedSlack,
 
             exitDetectRange   = exitDetectRange,
+            exitCommitRangeWhenSafe = exitCommitRangeWhenSafe,
             exitLifelineRange = exitLifelineRange,
             exitEmergencyProbeRange = exitEmergencyProbeRange,
             resourceSeekProbeRange = resourceSeekProbeRange,
@@ -348,6 +384,22 @@ public class ScoutAI : MonoBehaviour
         if (edgeAvoidanceMargin < 0f) edgeAvoidanceMargin = 0f;
         if (searchEdgePenaltyDistance <= 0f) searchEdgePenaltyDistance = 2f;
         if (resourceCommitSeconds <= 0f) resourceCommitSeconds = 1.4f;
+        if (energyRestStartThreshold <= 0f) energyRestStartThreshold = 50f;
+        if (energyRestStopThreshold <= 0f) energyRestStopThreshold = 75f;
+        if (energyWarningThreshold <= 0f) energyWarningThreshold = 50f;
+        if (energyWarningResetThreshold <= 0f) energyWarningResetThreshold = 60f;
+        if (energyEmergencyRestThreshold <= 0f) energyEmergencyRestThreshold = 28f;
+        if (energyEmergencyRestStopThreshold <= 0f) energyEmergencyRestStopThreshold = 45f;
+        if (energyRestCriticalStatFloor <= 0f) energyRestCriticalStatFloor = 24f;
+        if (idleEnergyRecoverPerSecond <= 0f) idleEnergyRecoverPerSecond = 3.4f;
+        if (movementEnergyDrainPerSecond < 0f) movementEnergyDrainPerSecond = 0f;
+        energyRestStartThreshold = Mathf.Clamp(energyRestStartThreshold, 1f, 95f);
+        energyRestStopThreshold = Mathf.Clamp(energyRestStopThreshold, energyRestStartThreshold + 1f, 100f);
+        energyWarningThreshold = Mathf.Clamp(energyWarningThreshold, 1f, 99f);
+        energyWarningResetThreshold = Mathf.Clamp(energyWarningResetThreshold, energyWarningThreshold + 1f, 100f);
+        energyEmergencyRestThreshold = Mathf.Clamp(energyEmergencyRestThreshold, 1f, energyRestStartThreshold);
+        energyEmergencyRestStopThreshold = Mathf.Clamp(energyEmergencyRestStopThreshold, energyEmergencyRestThreshold + 1f, energyRestStopThreshold);
+        energyRestCriticalStatFloor = Mathf.Clamp(energyRestCriticalStatFloor, 1f, Mathf.Min(hungerLowThreshold, waterLowThreshold) - 1f);
     }
 
     private void TryAutoAssignBoundsFromMap()
@@ -472,6 +524,7 @@ public class ScoutAI : MonoBehaviour
             case "Explore":      return State.Explore;
             case "SearchFood":   return State.SearchFood;
             case "SearchWater":  return State.SearchWater;
+            case "RecoverEnergy": return State.RecoverEnergy;
             case "EscapeDanger": return State.EscapeDanger;
             case "GoToShelter":  return State.GoToShelter;
             case "GoToExit":     return State.GoToExit;
@@ -504,14 +557,18 @@ public class ScoutAI : MonoBehaviour
             perception.facing = input.normalized;
         }
 
-        CurrentReason = input.sqrMagnitude > 0.0001f ? "Manual move" : "Manual idle";
+        bool isMoving = input.sqrMagnitude > 0.0001f;
+        bool isRecoveringEnergy = !isMoving && energy < energyWarningResetThreshold;
+        CurrentReason = isMoving
+            ? "Manual move"
+            : (isRecoveringEnergy ? "Manual idle - recovering energy" : "Manual idle");
         CurrentTargetName = "Player input";
-        ActiveBTPath = "ManualControl";
+        ActiveBTPath = isRecoveringEnergy ? "ManualControl/RecoverEnergy" : "ManualControl";
         ExitKnown = false;
         ExitVisible = false;
         ExitDistance = 0f;
         ExitDecision = "Manual mode active";
-        currentState = State.Explore;
+        currentState = isRecoveringEnergy ? State.RecoverEnergy : State.Explore;
     }
 
     private static Vector2 ReadMovementInput()
@@ -546,6 +603,14 @@ public class ScoutAI : MonoBehaviour
 
     private void UpdateStats()
     {
+        float speedSinceLastTick = 0f;
+        float dt = Time.deltaTime;
+        if (dt > 0f)
+        {
+            speedSinceLastTick = Vector2.Distance(transform.position, lastStatsSamplePosition) / dt;
+        }
+        lastStatsSamplePosition = transform.position;
+
         if (gameManager != null && gameManager.IsHelicopterScoutSurvivalPause())
         {
             // Fairness: while helicopter extraction is pending/active, do not
@@ -564,13 +629,98 @@ public class ScoutAI : MonoBehaviour
             eDrain *= rainEnergyDrainMultiplier;
         }
 
-        hunger -= hDrain * Time.deltaTime;
-        water  -= wDrain * Time.deltaTime;
-        energy -= eDrain * Time.deltaTime;
+        float fullSpeed = Mathf.Max(0.01f, moveSpeed);
+        float movementFactor = Mathf.Clamp01(speedSinceLastTick / fullSpeed);
+        eDrain += Mathf.Max(0f, movementEnergyDrainPerSecond) * movementFactor;
+
+        hunger -= hDrain * dt;
+        water  -= wDrain * dt;
+        energy -= eDrain * dt;
+
+        bool isIdle = speedSinceLastTick <= Mathf.Max(0f, idleMovementSpeedThreshold);
+        if (isIdle)
+        {
+            energy += Mathf.Max(0f, idleEnergyRecoverPerSecond) * dt;
+        }
+
+        if (fixedEnergyLevelEnabled)
+        {
+            energy = 100f;
+        }
 
         hunger = Mathf.Clamp(hunger, 0f, 100f);
         water  = Mathf.Clamp(water,  0f, 100f);
         energy = Mathf.Clamp(energy, 0f, 100f);
+
+        UpdateScoutWarnings();
+    }
+
+    private void UpdateScoutWarnings()
+    {
+        if (gameManager == null) return;
+        if (gameManager.win || gameManager.lose) return;
+
+        if (hunger < 50f)
+        {
+            if (!warnedLowHunger)
+            {
+                warnedLowHunger = true;
+                gameManager.ShowScoutWarning("Warning: hunger low - find food", new Color(0.99f, 0.78f, 0.3f, 1f));
+            }
+        }
+        else if (warnedLowHunger && hunger > 60f)
+        {
+            warnedLowHunger = false;
+        }
+
+        if (water < 50f)
+        {
+            if (!warnedLowWater)
+            {
+                warnedLowWater = true;
+                gameManager.ShowScoutWarning("Warning: water low - find water", new Color(0.48f, 0.86f, 1f, 1f));
+            }
+        }
+        else if (warnedLowWater && water > 60f)
+        {
+            warnedLowWater = false;
+        }
+
+        if (energy < energyWarningThreshold)
+        {
+            if (!warnedLowEnergy)
+            {
+                warnedLowEnergy = true;
+                gameManager.ShowScoutWarning("Warning: energy low - keep idle to recover", new Color(0.77f, 0.96f, 0.45f, 1f));
+            }
+        }
+        else if (warnedLowEnergy && energy > energyWarningResetThreshold)
+        {
+            warnedLowEnergy = false;
+        }
+
+        bool recovering = currentState == State.RecoverEnergy;
+        if (recovering)
+        {
+            if (!warnedRecoveringEnergy)
+            {
+                warnedRecoveringEnergy = true;
+                gameManager.ShowScoutWarning("Recovering energy... keep idle", new Color(0.75f, 0.95f, 0.52f, 1f));
+            }
+        }
+        else
+        {
+            warnedRecoveringEnergy = false;
+        }
+    }
+
+    public void SetFixedEnergyLevelEnabled(bool enabled)
+    {
+        fixedEnergyLevelEnabled = enabled;
+        if (fixedEnergyLevelEnabled)
+        {
+            energy = Mathf.Clamp(100f, 0f, 100f);
+        }
     }
 
     /// <summary>
@@ -748,6 +898,15 @@ public class ScoutAI : MonoBehaviour
         if (edgeAvoidanceMargin < 0f) edgeAvoidanceMargin = 0f;
         if (searchEdgePenaltyDistance < 0.1f) searchEdgePenaltyDistance = 0.1f;
         if (resourceCommitSeconds < 0.1f) resourceCommitSeconds = 0.1f;
+        if (movementEnergyDrainPerSecond < 0f) movementEnergyDrainPerSecond = 0f;
+        if (idleEnergyRecoverPerSecond < 0f) idleEnergyRecoverPerSecond = 0f;
+        energyRestStartThreshold = Mathf.Clamp(energyRestStartThreshold, 1f, 95f);
+        energyRestStopThreshold = Mathf.Clamp(energyRestStopThreshold, energyRestStartThreshold + 1f, 100f);
+        energyWarningThreshold = Mathf.Clamp(energyWarningThreshold, 1f, 99f);
+        energyWarningResetThreshold = Mathf.Clamp(energyWarningResetThreshold, energyWarningThreshold + 1f, 100f);
+        energyEmergencyRestThreshold = Mathf.Clamp(energyEmergencyRestThreshold, 1f, energyRestStartThreshold);
+        energyEmergencyRestStopThreshold = Mathf.Clamp(energyEmergencyRestStopThreshold, energyEmergencyRestThreshold + 1f, energyRestStopThreshold);
+        energyRestCriticalStatFloor = Mathf.Clamp(energyRestCriticalStatFloor, 1f, Mathf.Min(hungerLowThreshold, waterLowThreshold) - 1f);
     }
 }
 

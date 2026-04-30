@@ -965,3 +965,48 @@ After the fix, all the new scripts/sprites/shaders described in this
 section were committed in a single follow-up commit — they had been
 present in the working copy for several sessions but had never reached
 the repository.
+
+## Update log (2026-04-30)
+
+### Main menu and options flow
+
+- `MainMenuPauseController` now uses a two-step menu flow:
+  - **Primary view:** Level selection + `PLAY (AI)` + `MANUAL PLAY` + `OPTIONS` + `QUIT`.
+  - **Options view:** Difficulty, Auto Rescue, Auto Food/Water, Fix Energy Level, Debug Mode, and a `BACK` button.
+- Added explicit menu-group switching (`ShowOptionsMenu()` / `ShowPrimaryMenu()`) so the options panel does not clutter the first screen.
+- Increased main menu card height to keep all option toggles visible without overlap/cropping.
+
+### New gameplay toggles in options
+
+- **Auto Rescue** (`AUTO RESCUE: ON/OFF`):
+  - Keeps random helicopter unlock+chance pipeline optional from the main menu.
+- **Auto Food+Water** (`AUTO FOOD+WATER: ON/OFF`):
+  - Now defaults to **ON**.
+  - Now applies to **both AI and Manual** modes (not AI-only anymore).
+  - Routed through `DemoScenarioController.SetAutoRefillForAllModes(bool)`.
+- **Fix Energy Level** (`FIX ENERGY: ON/OFF`):
+  - New toggle that pins scout energy to full while enabled.
+  - Applied through `ScoutAI.SetFixedEnergyLevelEnabled(bool)`.
+- **Debug Mode** remains controlled from options and still gates the weather/debug control panel visibility.
+
+### Rescue fairness adjustment
+
+- Fixed a balancing side effect where `Rescue ON` felt easier than `Rescue OFF`.
+- `GameManager.IsHelicopterScoutSurvivalPause()` now pauses stat drain **only** when rescue is actually committed:
+  - `rescuePendingWin` or `rescueSequenceRunning`.
+- The mere "rescue possible/unlock visible" phase no longer freezes survival stats.
+
+### Scout energy behaviour improvements
+
+- Added idle-based energy recovery in `ScoutAI.UpdateStats()`:
+  - If movement is below a small speed threshold, the scout is treated as waiting/resting.
+  - While waiting, energy regenerates gradually (`idleEnergyRecoverPerSecond`).
+- This works alongside existing drain/weather logic and stays clamped to `[0..100]`.
+- `FIX ENERGY` toggle still takes priority when enabled (forces full energy).
+
+### Demo scenario controller update
+
+- `DemoScenarioController` now supports refill control for both modes:
+  - `autoRefillInManualMode`
+  - `autoRefillInAiMode`
+- Added `SetAutoRefillForAllModes(bool)` for one-call synchronization from the main menu.

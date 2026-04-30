@@ -58,6 +58,11 @@ public class WolfActionLabelView : MonoBehaviour
 
     private string BuildActionText()
     {
+        if (wolf.IsAvoidingShelter)
+        {
+            return "Avoiding shelter";
+        }
+
         switch (wolf.currentState)
         {
             case WolfAI.State.Chase:
@@ -71,6 +76,11 @@ public class WolfActionLabelView : MonoBehaviour
 
     private Color BuildActionColor()
     {
+        if (wolf.IsAvoidingShelter)
+        {
+            return new Color(0.72f, 0.95f, 1f, 1f);
+        }
+
         switch (wolf.currentState)
         {
             case WolfAI.State.Chase:
