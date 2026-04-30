@@ -54,6 +54,7 @@ public class HelicopterRescueView : MonoBehaviour
     private LineRenderer rescueCircleRenderer;
     private Transform rescueCircleTransform;
     private TextMeshPro promptLabel;
+    private string promptOverride = string.Empty;
 
     private void EnsureAudioSource()
     {
@@ -101,13 +102,43 @@ public class HelicopterRescueView : MonoBehaviour
     public void SetHoldFollowActive(bool active)
     {
         EnsureAudioSource();
+        bool wasActive = holdFollowActive;
         holdFollowActive = active;
         SetRescueCircleActive(holdFollowActive);
         SetPromptActive(holdFollowActive && showPromptLabel);
-        if (!holdFollowActive && audioSource != null)
+        if (holdFollowActive)
+        {
+            if (!wasActive && approachClip != null)
+                audioSource.PlayOneShot(approachClip, sfxVolume);
+
+            if (hoverLoopClip != null && audioSource.clip != hoverLoopClip)
+            {
+                audioSource.clip = hoverLoopClip;
+                audioSource.volume = sfxVolume;
+                audioSource.loop = true;
+                audioSource.Play();
+            }
+            else if (hoverLoopClip != null && !audioSource.isPlaying)
+            {
+                audioSource.volume = sfxVolume;
+                audioSource.loop = true;
+                audioSource.Play();
+            }
+        }
+        else if (audioSource != null)
         {
             audioSource.Stop();
             audioSource.loop = false;
+        }
+    }
+
+    public void SetPromptOverride(string message)
+    {
+        promptOverride = message ?? string.Empty;
+        if (holdFollowActive && showPromptLabel)
+        {
+            SetPromptActive(true);
+            UpdatePromptLabel();
         }
     }
 
@@ -202,6 +233,13 @@ public class HelicopterRescueView : MonoBehaviour
     {
         if (promptLabel == null || !promptLabel.gameObject.activeSelf) return;
         promptLabel.transform.localPosition = promptOffset;
+        if (!string.IsNullOrEmpty(promptOverride))
+        {
+            promptLabel.text = promptOverride;
+            promptLabel.color = new Color(1f, 0.86f, 0.45f, 1f);
+            return;
+        }
+
         bool inCircle = IsScoutInsidePickupCone();
         promptLabel.text = inCircle ? holdForPickupText : moveIntoCircleText;
         promptLabel.color = inCircle ? new Color(0.86f, 1f, 0.86f, 1f) : promptColor;
@@ -298,4 +336,3 @@ public class HelicopterRescueView : MonoBehaviour
         activeRoutine = null;
     }
 }
-

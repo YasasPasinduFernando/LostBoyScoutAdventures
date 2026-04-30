@@ -146,6 +146,8 @@ public class GameManager : MonoBehaviour
     [SerializeField] private float helicopterConeLockTime = 1.1f;
     [Tooltip("Same hold time when the player drives the scout manually (often shorter for responsiveness).")]
     [SerializeField] private float manualHelicopterConeLockTime = 0.45f;
+    [Tooltip("Fallback radius used to detect shelter occupancy if a shelter has no Collider2D.")]
+    [SerializeField] private float shelterPickupBlockFallbackRadius = 1.2f;
 
     [Header("Weather Visuals (optional)")]
     [Tooltip("Optional ParticleSystem/GameObject shown while isRaining is true.")]
@@ -725,6 +727,21 @@ public class GameManager : MonoBehaviour
 
         if (requireHelicopterConeForPickup)
         {
+            if (IsScoutInsideShelterZone())
+            {
+                rescueConeLockTimer = 0f;
+                rescueExtractionLockActive = false;
+                rescueHoldReason = "Get out from shelter";
+                SetHelicopterPromptOverride(rescueHoldReason);
+                if (rescueHoldReason != lastRescueHoldReason)
+                {
+                    ShowEnvironmentAnnouncement(rescueHoldReason, new Color(1f, 0.86f, 0.45f, 1f));
+                    lastRescueHoldReason = rescueHoldReason;
+                }
+                return;
+            }
+
+            SetHelicopterPromptOverride(string.Empty);
             bool inCone = IsScoutInHelicopterPickupCone();
             if (!inCone)
             {
@@ -764,7 +781,11 @@ public class GameManager : MonoBehaviour
         if (helicopterIndicator != null)
         {
             HelicopterRescueView hv = helicopterIndicator.GetComponent<HelicopterRescueView>();
-            if (hv != null) hv.SetHoldFollowActive(false);
+            if (hv != null)
+            {
+                hv.SetPromptOverride(string.Empty);
+                hv.SetHoldFollowActive(false);
+            }
         }
         TriggerHelicopterRescueWin();
     }
@@ -826,6 +847,52 @@ public class GameManager : MonoBehaviour
         HelicopterRescueView hv = helicopterIndicator.GetComponent<HelicopterRescueView>();
         if (hv == null) return true; // fallback compatibility
         return hv.IsScoutInsidePickupCone();
+    }
+
+    private bool IsScoutInsideShelterZone()
+    {
+        if (scout == null) scout = FindFirstObjectByType<ScoutAI>();
+        if (scout == null) return false;
+        return IsPointInsideShelterZone(scout.transform.position);
+    }
+
+    private bool IsPointInsideShelterZone(Vector2 point)
+    {
+        try
+        {
+            GameObject[] shelters = GameObject.FindGameObjectsWithTag("Shelter");
+            for (int i = 0; i < shelters.Length; i++)
+            {
+                GameObject shelter = shelters[i];
+                if (shelter == null || !shelter.activeInHierarchy) continue;
+                if (IsPointInsideShelter(point, shelter)) return true;
+            }
+        }
+        catch (UnityException)
+        {
+            // Shelter tag may not exist in lightweight test scenes.
+        }
+
+        return false;
+    }
+
+    private bool IsPointInsideShelter(Vector2 point, GameObject shelter)
+    {
+        Collider2D col = shelter.GetComponent<Collider2D>();
+        if (col != null)
+        {
+            return col.OverlapPoint(point);
+        }
+
+        float radius = Mathf.Max(0.1f, shelterPickupBlockFallbackRadius);
+        return Vector2.Distance(point, shelter.transform.position) <= radius;
+    }
+
+    private void SetHelicopterPromptOverride(string message)
+    {
+        if (helicopterIndicator == null) return;
+        HelicopterRescueView hv = helicopterIndicator.GetComponent<HelicopterRescueView>();
+        if (hv != null) hv.SetPromptOverride(message);
     }
 
     private void EnsureHelicopterPickupPresentationActive()
@@ -990,7 +1057,11 @@ public class GameManager : MonoBehaviour
         if (helicopterIndicator != null)
         {
             HelicopterRescueView hv = helicopterIndicator.GetComponent<HelicopterRescueView>();
-            if (hv != null) hv.SetHoldFollowActive(false);
+            if (hv != null)
+            {
+                hv.SetPromptOverride(string.Empty);
+                hv.SetHoldFollowActive(false);
+            }
         }
     }
 
