@@ -91,6 +91,8 @@ public class WolfAI : MonoBehaviour
     private float stuckRepickSeconds = 1.5f;
 
     [Header("Chase SFX (optional)")]
+    [Tooltip("Optional AudioSource used for wolf chase SFX. If empty, one is auto-created on the Wolf object.")]
+    [SerializeField] private AudioSource chaseSfxSource;
     [Tooltip("Howl/growl played when the wolf starts chasing the scout.")]
     [SerializeField] private AudioClip chaseSfxClip;
     [SerializeField, Range(0f, 1f)] private float chaseSfxVolume = 1f;
@@ -131,7 +133,6 @@ public class WolfAI : MonoBehaviour
     private WolfBrainState brainState;
     private bool           caughtScout;
     private State          previousState = State.Patrol;
-    private AudioSource    chaseSfxSource;
     private float          nextChaseSfxTime;
     private float          baseMoveSpeed;
     private float          difficultySpeedMultiplier = 1f;
@@ -248,11 +249,13 @@ public class WolfAI : MonoBehaviour
 
     private void EnsureChaseSfxSource()
     {
-        chaseSfxSource = GetComponent<AudioSource>();
+        if (chaseSfxSource == null) chaseSfxSource = GetComponent<AudioSource>();
         if (chaseSfxSource == null) chaseSfxSource = gameObject.AddComponent<AudioSource>();
         chaseSfxSource.playOnAwake = false;
         chaseSfxSource.loop = false;
         chaseSfxSource.spatialBlend = 0f;
+        chaseSfxSource.mute = false;
+        chaseSfxSource.ignoreListenerPause = true;
     }
 
     private void TryAutoAssignBoundsFromMap()
@@ -424,10 +427,18 @@ public class WolfAI : MonoBehaviour
 
     private void TryPlayChaseSfx()
     {
-        if (chaseSfxClip == null || chaseSfxSource == null) return;
+        if (chaseSfxClip == null)
+        {
+            Debug.LogWarning("WolfAI: Chase SFX Clip is not assigned.");
+            return;
+        }
+        if (chaseSfxSource == null) EnsureChaseSfxSource();
+        if (chaseSfxSource == null) return;
         if (Time.time < nextChaseSfxTime) return;
         if (gameManager != null && (gameManager.win || gameManager.lose)) return;
 
+        chaseSfxSource.mute = false;
+        chaseSfxSource.volume = Mathf.Max(chaseSfxSource.volume, chaseSfxVolume);
         chaseSfxSource.PlayOneShot(chaseSfxClip, chaseSfxVolume);
         nextChaseSfxTime = Time.time + Mathf.Max(0f, chaseSfxCooldown);
     }
