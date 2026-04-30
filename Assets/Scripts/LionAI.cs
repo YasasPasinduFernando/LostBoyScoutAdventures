@@ -53,6 +53,8 @@ public class LionAI : MonoBehaviour
     [SerializeField] private float stuckRepickSeconds = 1.5f;
 
     [Header("Chase SFX (optional)")]
+    [Tooltip("Optional AudioSource used for lion chase SFX. If empty, one is auto-created on the Lion object.")]
+    [SerializeField] private AudioSource chaseSfxSource;
     [Tooltip("Roar played when the lion starts chasing the scout.")]
     [SerializeField] private AudioClip chaseSfxClip;
     [SerializeField, Range(0f, 1f)] private float chaseSfxVolume = 1f;
@@ -88,7 +90,6 @@ public class LionAI : MonoBehaviour
     private bool caughtScout;
     private Vector2 homePosition;
     private State previousState = State.Patrol;
-    private AudioSource chaseSfxSource;
     private float nextChaseSfxTime;
     private float baseMoveSpeed;
     private float difficultySpeedMultiplier = 1f;
@@ -197,11 +198,13 @@ public class LionAI : MonoBehaviour
 
     private void EnsureChaseSfxSource()
     {
-        chaseSfxSource = GetComponent<AudioSource>();
+        if (chaseSfxSource == null) chaseSfxSource = GetComponent<AudioSource>();
         if (chaseSfxSource == null) chaseSfxSource = gameObject.AddComponent<AudioSource>();
         chaseSfxSource.playOnAwake = false;
         chaseSfxSource.loop = false;
         chaseSfxSource.spatialBlend = 0f;
+        chaseSfxSource.mute = false;
+        chaseSfxSource.ignoreListenerPause = true;
     }
 
     private void Update()
@@ -309,10 +312,18 @@ public class LionAI : MonoBehaviour
 
     private void TryPlayChaseSfx()
     {
-        if (chaseSfxClip == null || chaseSfxSource == null) return;
+        if (chaseSfxClip == null)
+        {
+            Debug.LogWarning("LionAI: Chase SFX Clip is not assigned.");
+            return;
+        }
+        if (chaseSfxSource == null) EnsureChaseSfxSource();
+        if (chaseSfxSource == null) return;
         if (Time.time < nextChaseSfxTime) return;
         if (gameManager != null && (gameManager.win || gameManager.lose)) return;
 
+        chaseSfxSource.mute = false;
+        chaseSfxSource.volume = Mathf.Max(chaseSfxSource.volume, chaseSfxVolume);
         chaseSfxSource.PlayOneShot(chaseSfxClip, chaseSfxVolume);
         nextChaseSfxTime = Time.time + Mathf.Max(0f, chaseSfxCooldown);
     }

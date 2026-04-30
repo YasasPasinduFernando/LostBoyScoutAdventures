@@ -40,6 +40,16 @@ public class MainMenuPauseController : MonoBehaviour
     [SerializeField] private Sprite mainMenuOverlaySprite;
     [SerializeField] private bool preserveSpriteAspect = true;
 
+    [Header("Main Menu SFX")]
+    [Tooltip("Optional AudioSource used for main menu music/sound. If empty, one is auto-created on this object.")]
+    [SerializeField] private AudioSource mainMenuAudioSource;
+    [Tooltip("Sound/music played while the main menu is visible.")]
+    [SerializeField] private AudioClip mainMenuClip;
+    [SerializeField] private bool loopMainMenuClip = true;
+    [SerializeField, Range(0f, 1f)] private float mainMenuVolume = 0.7f;
+    [Tooltip("Keeps menu audio audible even if another script pauses the AudioListener.")]
+    [SerializeField] private bool ignoreListenerPauseForMenu = true;
+
     [Header("Pause Menu Visual")]
     [SerializeField] private Color pauseMenuOverlayColor = new Color(0f, 0f, 0f, 0.6f);
     [SerializeField] private Sprite pauseMenuOverlaySprite;
@@ -200,6 +210,7 @@ public class MainMenuPauseController : MonoBehaviour
         isPaused = false;
         hasPlayedAtLeastOnce = true;
         Time.timeScale = 1f;
+        StopMainMenuSound();
         ApplySelectedLevel();
         ApplySelectedDifficulty();
         ApplySelectedAutoRescue();
@@ -253,6 +264,7 @@ public class MainMenuPauseController : MonoBehaviour
         if (pauseMenuPanel != null) pauseMenuPanel.SetActive(false);
         if (mainMenuPanel != null) mainMenuPanel.SetActive(true);
         ShowPrimaryMenu();
+        PlayMainMenuSound();
     }
 
     /// <summary>
@@ -303,7 +315,43 @@ public class MainMenuPauseController : MonoBehaviour
         if (mainMenuPanel != null) mainMenuPanel.SetActive(true);
         if (pauseMenuPanel != null) pauseMenuPanel.SetActive(false);
         ShowPrimaryMenu();
+        PlayMainMenuSound();
         Time.timeScale = 0f;
+    }
+
+    private void EnsureMainMenuAudioSource()
+    {
+        if (mainMenuAudioSource != null) return;
+        mainMenuAudioSource = GetComponent<AudioSource>();
+        if (mainMenuAudioSource == null) mainMenuAudioSource = gameObject.AddComponent<AudioSource>();
+        mainMenuAudioSource.playOnAwake = false;
+        mainMenuAudioSource.spatialBlend = 0f;
+        mainMenuAudioSource.ignoreListenerPause = ignoreListenerPauseForMenu;
+    }
+
+    private void PlayMainMenuSound()
+    {
+        if (mainMenuClip == null)
+        {
+            Debug.LogWarning("MainMenuPauseController: Main Menu Clip is not assigned. Assign it on MenuManager and save the scene before building.");
+            return;
+        }
+
+        EnsureMainMenuAudioSource();
+        mainMenuAudioSource.clip = mainMenuClip;
+        mainMenuAudioSource.volume = mainMenuVolume;
+        mainMenuAudioSource.loop = loopMainMenuClip;
+        mainMenuAudioSource.mute = false;
+        mainMenuAudioSource.spatialBlend = 0f;
+        mainMenuAudioSource.ignoreListenerPause = ignoreListenerPauseForMenu;
+        if (!mainMenuAudioSource.isPlaying) mainMenuAudioSource.Play();
+    }
+
+    private void StopMainMenuSound()
+    {
+        if (mainMenuAudioSource == null) return;
+        mainMenuAudioSource.Stop();
+        mainMenuAudioSource.loop = false;
     }
 
     private void EnsureCanvasAndPanels()
