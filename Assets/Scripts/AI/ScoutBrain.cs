@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace LostBoyScout.AI
@@ -188,8 +189,9 @@ namespace LostBoyScout.AI
         private Vector2 fleeCachedFromWolfPos;
         private bool    energyRestActive;
 
-        // Tracks the wolf transform (for separation and caching).
+        // Tracks predator transforms (wolf/lion) for flee decisions.
         private Transform lastWolfTr;
+        private readonly List<Transform> activeThreats = new List<Transform>();
 
         // Memory-based active target position (if any).
         private Vector2? activeMemoryTarget;
@@ -468,7 +470,7 @@ namespace LostBoyScout.AI
 
         private bool CondWolfInCriticalRange()
         {
-            Transform w = NearestSensedWolf(out float dist);
+            Transform w = NearestSensedThreat(out float dist);
             if (w == null) return false;
             lastWolfTr          = w;
             state.DangerDetected = dist <= cfg.dangerRange;
@@ -477,7 +479,7 @@ namespace LostBoyScout.AI
 
         private bool CondWolfInDangerRange()
         {
-            Transform w = NearestSensedWolf(out float dist);
+            Transform w = NearestSensedThreat(out float dist);
             if (w == null) { state.DangerDetected = false; return false; }
             lastWolfTr           = w;
             state.DangerDetected = dist <= cfg.dangerRange;
@@ -501,40 +503,79 @@ namespace LostBoyScout.AI
 
         private Transform NearestSensedWolf(out float dist)
         {
+            return NearestSensedThreat(out dist);
+        }
+
+        private Transform NearestSensedThreat(out float dist)
+        {
             dist = Mathf.Infinity;
+            activeThreats.Clear();
             if (perception == null) return null;
 
-            Transform wolf = perception.FindNearestSensedWithTag("Wolf");
-            Transform lion = perception.FindNearestSensedWithTag("Lion");
+            AddThreatsWithTag("Wolf");
+            AddThreatsWithTag("Lion");
 
-            if (gameManager != null)
+            Transform best = null;
+            for (int i = activeThreats.Count - 1; i >= 0; i--)
             {
-                if (wolf != null && gameManager.IsTransformOnHelicopterIndicator(wolf)) wolf = null;
-                if (lion != null && gameManager.IsTransformOnHelicopterIndicator(lion)) lion = null;
+                Transform threat = activeThreats[i];
+                if (threat == null)
+                {
+                    activeThreats.RemoveAt(i);
+                    continue;
+                }
+
+                float d = Vector2.Distance(selfTr.position, threat.position);
+                if (d < dist)
+                {
+                    dist = d;
+                    best = threat;
+                }
             }
 
-            if (wolf == null && lion == null) return null;
-            if (wolf == null)
+            return best;
+        }
+
+        private void AddThreatsWithTag(string tag)
+        {
+            GameObject[] predators;
+            try
             {
-                dist = Vector2.Distance(selfTr.position, lion.position);
-                return lion;
+                predators = GameObject.FindGameObjectsWithTag(tag);
             }
-            if (lion == null)
+            catch (UnityException)
             {
-                dist = Vector2.Distance(selfTr.position, wolf.position);
-                return wolf;
+                return;
             }
 
-            float wolfDist = Vector2.Distance(selfTr.position, wolf.position);
-            float lionDist = Vector2.Distance(selfTr.position, lion.position);
-            if (wolfDist <= lionDist)
+            for (int i = 0; i < predators.Length; i++)
             {
-                dist = wolfDist;
-                return wolf;
-            }
+                GameObject predator = predators[i];
+                if (predator == null || !predator.activeInHierarchy) continue;
+                Transform tr = predator.transform;
+                if (gameManager != null && gameManager.IsTransformOnHelicopterIndicator(tr)) continue;
 
-            dist = lionDist;
-            return lion;
+                float d = Vector2.Distance(selfTr.position, tr.position);
+                bool closeEnoughToReact = d <= cfg.dangerRange;
+                bool sensed = perception.CanSense(tr.position);
+                bool chasingScout = IsPredatorChasingScout(predator) && d <= cfg.dangerRange * 1.5f;
+
+                if (sensed || closeEnoughToReact || chasingScout)
+                {
+                    activeThreats.Add(tr);
+                }
+            }
+        }
+
+        private static bool IsPredatorChasingScout(GameObject predator)
+        {
+            global::WolfAI wolf = predator.GetComponent<global::WolfAI>();
+            if (wolf != null) return wolf.currentState == global::WolfAI.State.Chase;
+
+            global::LionAI lion = predator.GetComponent<global::LionAI>();
+            if (lion != null) return lion.currentState == global::LionAI.State.Chase;
+
+            return false;
         }
 
         private bool CondExitInRange()
@@ -991,7 +1032,20 @@ namespace LostBoyScout.AI
 
         private NodeStatus ActRecordDanger()
         {
-            if (lastWolfTr != null && memory != null) memory.RecordDanger(lastWolfTr.position);
+            if (memory == null) return NodeStatus.Success;
+
+            if (activeThreats.Count > 0)
+            {
+                for (int i = 0; i < activeThreats.Count; i++)
+                {
+                    if (activeThreats[i] != null) memory.RecordDanger(activeThreats[i].position);
+                }
+            }
+            else if (lastWolfTr != null)
+            {
+                memory.RecordDanger(lastWolfTr.position);
+            }
+
             return NodeStatus.Success;
         }
 
@@ -1008,7 +1062,7 @@ namespace LostBoyScout.AI
             ClearResourceCommit();
 
             state.StateLabel = "EscapeDanger";
-            state.Reason     = "Fleeing from wolf";
+            state.Reason     = activeThreats.Count > 1 ? "Fleeing from predators" : "Fleeing from predator";
             state.TargetName = lastWolfTr.name;
 
             Vector2 wolfPos = lastWolfTr.position;
@@ -1042,10 +1096,25 @@ namespace LostBoyScout.AI
             }
 
             steering.MoveTowards(cachedFleeTarget, EffectiveSpeed(), Time.deltaTime, cfg.arriveDistance);
-            steering.ApplySeparation(lastWolfTr, cfg.separationDistance, cfg.separationStrength, Time.deltaTime);
+            ApplyThreatSeparation();
             DebugDecision("FLEE", "wolf=" + lastWolfTr.name + " fleeTarget=" + cachedFleeTarget.ToString("F2"));
 
             return NodeStatus.Running;
+        }
+
+        private void ApplyThreatSeparation()
+        {
+            if (activeThreats.Count == 0)
+            {
+                steering.ApplySeparation(lastWolfTr, cfg.separationDistance, cfg.separationStrength, Time.deltaTime);
+                return;
+            }
+
+            for (int i = 0; i < activeThreats.Count; i++)
+            {
+                if (activeThreats[i] != null)
+                    steering.ApplySeparation(activeThreats[i], cfg.separationDistance, cfg.separationStrength, Time.deltaTime);
+            }
         }
 
         private NodeStatus ActMoveToExit()
@@ -1554,7 +1623,7 @@ namespace LostBoyScout.AI
         {
             Vector2 myPos = selfTr.position;
 
-            Vector2 awayDir = myPos - wolfPos;
+            Vector2 awayDir = CombinedThreatAwayDirection(myPos, wolfPos);
             if (awayDir.sqrMagnitude < 0.0001f) awayDir = Vector2.right;
             awayDir = awayDir.normalized;
 
@@ -1605,7 +1674,7 @@ namespace LostBoyScout.AI
 
                 if (displacement < minAcceptedDisplacement) continue;
 
-                float score = Vector2.Distance(candidate, wolfPos);
+                float score = ThreatClearanceScore(candidate, wolfPos);
                 score += displacement * 0.5f;
                 if (memory != null && memory.IsNearKnownDanger(candidate)) score -= 3f;
 
@@ -1627,6 +1696,47 @@ namespace LostBoyScout.AI
             }
 
             return bestTarget;
+        }
+
+        private Vector2 CombinedThreatAwayDirection(Vector2 myPos, Vector2 fallbackThreatPos)
+        {
+            if (activeThreats.Count == 0) return myPos - fallbackThreatPos;
+
+            Vector2 sum = Vector2.zero;
+            for (int i = 0; i < activeThreats.Count; i++)
+            {
+                Transform threat = activeThreats[i];
+                if (threat == null) continue;
+
+                Vector2 away = myPos - (Vector2)threat.position;
+                float d = Mathf.Max(0.2f, away.magnitude);
+                sum += away.normalized / d;
+            }
+
+            return sum.sqrMagnitude > 0.0001f ? sum : myPos - fallbackThreatPos;
+        }
+
+        private float ThreatClearanceScore(Vector2 candidate, Vector2 fallbackThreatPos)
+        {
+            if (activeThreats.Count == 0) return Vector2.Distance(candidate, fallbackThreatPos);
+
+            float nearest = float.MaxValue;
+            float total = 0f;
+            int count = 0;
+
+            for (int i = 0; i < activeThreats.Count; i++)
+            {
+                Transform threat = activeThreats[i];
+                if (threat == null) continue;
+
+                float d = Vector2.Distance(candidate, threat.position);
+                if (d < nearest) nearest = d;
+                total += d;
+                count++;
+            }
+
+            if (count == 0) return Vector2.Distance(candidate, fallbackThreatPos);
+            return nearest * 1.35f + (total / count) * 0.35f;
         }
 
         private static Vector2 Rotate(Vector2 v, float degrees)
