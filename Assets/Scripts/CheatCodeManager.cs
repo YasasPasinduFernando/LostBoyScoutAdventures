@@ -27,6 +27,14 @@ using UnityEngine.InputSystem.Controls;
 ///              inside <see cref="GameManager.LoseGame"/>, so the scout
 ///              cannot be killed by enemies. Hunger / water / energy
 ///              losses are not affected (those are eternal's job).
+///   speedup    -> multiplies the scout's runtime move-speed by 1.5 each
+///                 time it's typed (clamped to a sensible max).
+///   speeddown  -> divides the scout's runtime move-speed by 1.5 each
+///                 time it's typed (clamped to a sensible min).
+///
+/// All cheat state is wiped automatically when the player navigates back
+/// to the main menu (from the pause menu, from the win/lose screen, or
+/// from a "Play Again" restart) via <see cref="ResetAllCheatsIfAny"/>.
 ///
 /// The buffer keeps the last few typed letters and trims itself
 /// automatically, so a cheat fires the moment the typed sequence ends with
@@ -81,6 +89,17 @@ public class CheatCodeManager : MonoBehaviour
     // multiple predators converging on the scout don't spam the screen.
     private float nextUnkillBlockToastTime;
 
+    // Current scout speed multiplier (1 = normal). Toggled by the
+    // "speedup" / "speeddown" cheats.
+    private float speedMultiplier = 1f;
+
+    // Per-step factor applied for one speedup / speeddown invocation,
+    // and the [min, max] envelope we clamp the multiplier into so the
+    // scout cannot become trivially un-controllable.
+    private const float SpeedStepFactor = 1.5f;
+    private const float SpeedMinMultiplier = 0.25f;
+    private const float SpeedMaxMultiplier = 4.0f;
+
     // Cached UI for the on-screen notification.
     private Canvas notificationCanvas;
     private RectTransform notificationCard;
@@ -90,7 +109,10 @@ public class CheatCodeManager : MonoBehaviour
 
     // Recognised cheat words, longest first so e.g. "energy" wins over a
     // hypothetical shorter prefix.
-    private static readonly string[] CheatWords = { "eternal", "unkill", "energy", "water", "food" };
+    private static readonly string[] CheatWords =
+    {
+        "speeddown", "speedup", "eternal", "unkill", "energy", "water", "food"
+    };
 
     // Singleton handle so external scripts (GameManager.LoseGame) can ask
     // about cheat state without doing a per-frame FindFirstObjectByType.
@@ -101,6 +123,22 @@ public class CheatCodeManager : MonoBehaviour
 
     /// <summary>True when Unkill Mode is currently enabled.</summary>
     public bool UnkillMode => unkillMode;
+
+    /// <summary>Current scout speed multiplier (1.0 = unmodified).</summary>
+    public float SpeedMultiplier => speedMultiplier;
+
+    /// <summary>
+    /// Resets every cheat that has any side-effect (eternal, unkill,
+    /// speed) back to its default and clears the typed buffer. Safe to
+    /// call when no CheatCodeManager exists yet - it's a no-op then.
+    /// Intended to be called whenever the player navigates back to the
+    /// main menu so cheat state never leaks between rounds.
+    /// </summary>
+    public static void ResetAllCheatsIfAny()
+    {
+        if (instance == null) return;
+        instance.ResetAllCheats();
+    }
 
     /// <summary>
     /// Called by <see cref="GameManager.LoseGame"/> to ask whether the
@@ -328,11 +366,13 @@ public class CheatCodeManager : MonoBehaviour
     {
         switch (cheat)
         {
-            case "food":    SpawnFoodNearPlayer();   break;
-            case "water":   SpawnWaterNearPlayer();  break;
-            case "energy":  MaxEnergy();             break;
-            case "eternal": SetEternalMode(!eternalMode); break;
-            case "unkill":  SetUnkillMode(!unkillMode); break;
+            case "food":      SpawnFoodNearPlayer();   break;
+            case "water":     SpawnWaterNearPlayer();  break;
+            case "energy":    MaxEnergy();             break;
+            case "eternal":   SetEternalMode(!eternalMode); break;
+            case "unkill":    SetUnkillMode(!unkillMode);   break;
+            case "speedup":   StepSpeedMultiplier(SpeedStepFactor);        break;
+            case "speeddown": StepSpeedMultiplier(1f / SpeedStepFactor);   break;
         }
     }
 
@@ -414,6 +454,60 @@ public class CheatCodeManager : MonoBehaviour
 
         if (logCheatActivations) Debug.Log("[CheatCodeManager] Unkill blocked lose: " + reason);
         ShowNotification("Unkill: blocked " + reason);
+    }
+
+    /// <summary>
+    /// Multiplies the current speed multiplier by <paramref name="factor"/>,
+    /// clamps it to a safe envelope, and pushes the new value to the scout
+    /// (so manual + AI movement both react). A toast surfaces the new
+    /// percentage so the player can see the cheat actually fired.
+    /// </summary>
+    public void StepSpeedMultiplier(float factor)
+    {
+        if (factor <= 0f) factor = 1f;
+
+        float newMultiplier = Mathf.Clamp(speedMultiplier * factor,
+                                          SpeedMinMultiplier, SpeedMaxMultiplier);
+
+        bool changed = !Mathf.Approximately(newMultiplier, speedMultiplier);
+        speedMultiplier = newMultiplier;
+
+        if (scout == null) scout = FindFirstObjectByType<ScoutAI>();
+        if (scout != null) scout.ApplyRuntimeSpeedMultiplier(speedMultiplier);
+
+        int pct = Mathf.RoundToInt(speedMultiplier * 100f);
+        string label = factor > 1f ? "Speed Up" : "Speed Down";
+        string toast = changed
+            ? label + ": " + pct + "%"
+            : label + " (clamped at " + pct + "%)";
+
+        if (logCheatActivations) Debug.Log("[CheatCodeManager] " + toast);
+        ShowNotification(toast);
+    }
+
+    /// <summary>
+    /// Wipes every cheat-driven side-effect: turns off eternal + unkill,
+    /// resets the speed multiplier to 1, restores the scout's base move
+    /// speed, and clears the typed buffer. Called when the player goes
+    /// back to the main menu so the next round always starts vanilla.
+    /// </summary>
+    public void ResetAllCheats()
+    {
+        bool anything = eternalMode || unkillMode || !Mathf.Approximately(speedMultiplier, 1f);
+
+        eternalMode = false;
+        unkillMode = false;
+        nextUnkillBlockToastTime = 0f;
+        speedMultiplier = 1f;
+        buffer.Clear();
+
+        if (scout == null) scout = FindFirstObjectByType<ScoutAI>();
+        if (scout != null) scout.ApplyRuntimeSpeedMultiplier(1f);
+
+        if (logCheatActivations && anything)
+        {
+            Debug.Log("[CheatCodeManager] Cheats reset by main-menu transition.");
+        }
     }
 
     // ------------------------------------------------------------------
