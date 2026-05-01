@@ -318,6 +318,10 @@ public class MainMenuPauseController : MonoBehaviour
     public void PrepareRestartInCurrentMode()
     {
         if (!gameStarted) return;
+        // A "Play Again" restart counts as a fresh round - wipe cheat
+        // state so the new run starts vanilla.
+        CheatCodeManager.ResetAllCheatsIfAny();
+
         pendingRestartMode = selectedMode;
         pendingRestartLevel = selectedLevel;
         pendingRestartDifficulty = selectedDifficulty;
@@ -357,6 +361,10 @@ public class MainMenuPauseController : MonoBehaviour
         Time.timeScale = 0f;
         if (scoutAI == null) scoutAI = FindFirstObjectByType<ScoutAI>();
         if (scoutAI != null) scoutAI.SetManualPlayerControl(false);
+        // Wipe any active cheat side-effects (eternal / unkill / speed)
+        // so cheats never leak from a finished round into the menu or
+        // into the next round the player starts.
+        CheatCodeManager.ResetAllCheatsIfAny();
         if (pauseMenuPanel != null) pauseMenuPanel.SetActive(false);
         if (helpMenuPanel != null) helpMenuPanel.SetActive(false);
         if (mainMenuPanel != null) mainMenuPanel.SetActive(true);
@@ -371,6 +379,10 @@ public class MainMenuPauseController : MonoBehaviour
     /// </summary>
     public void GoToMainMenuFromGameOver()
     {
+        // Wipe cheat side-effects before reloading the scene so the next
+        // round never inherits a boost / mute / unkill from a previous one.
+        CheatCodeManager.ResetAllCheatsIfAny();
+
         pendingRestartMode = selectedMode;
         pendingRestartLevel = selectedLevel;
         pendingRestartDifficulty = selectedDifficulty;
@@ -726,12 +738,16 @@ public class MainMenuPauseController : MonoBehaviour
 
         EnsureHelpSection(contentRoot, "CheatCodesSection", "6. CHEAT CODES",
             "Type these words during gameplay - no Enter key needed:\n" +
-            "- food    -> spawn one food item near the scout.\n" +
-            "- water   -> spawn one water item near the scout.\n" +
-            "- energy  -> set scout energy to maximum.\n" +
-            "- eternal -> toggle Eternal Mode (hunger / water / energy stay full).\n" +
-            "- unkill  -> toggle Unkill Mode (no death from enemy attacks).\n" +
-            "Cheats only fire while a round is running, never inside menus.");
+            "- food      -> spawn one food item near the scout.\n" +
+            "- water     -> spawn one water item near the scout.\n" +
+            "- energy    -> set scout energy to maximum.\n" +
+            "- eternal   -> toggle Eternal Mode (hunger / water / energy stay full).\n" +
+            "- unkill    -> toggle Unkill Mode (no death from enemy attacks).\n" +
+            "- speedup   -> make the scout faster (each type x1.5, capped).\n" +
+            "- speeddown -> make the scout slower (each type /1.5, floored).\n" +
+            "Esc / P still pauses the game while cheats are active.\n" +
+            "Cheats only fire while a round is running, never inside menus,\n" +
+            "and they reset automatically when you go back to the main menu.");
 
         EnsureSectionSpacer(contentRoot, "HelpEndSpacer", 12f);
         EnsureMenuButton(contentRoot, "HelpBackButton", "BACK", HideHelpMenu, SecondaryButtonColor, ButtonHeight);

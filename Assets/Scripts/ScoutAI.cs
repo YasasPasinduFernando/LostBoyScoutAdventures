@@ -259,6 +259,9 @@ public class ScoutAI : MonoBehaviour
     private ScoutPerception perception;
     private ScoutBrain      brain;
     private ScoutBrainState brainState;
+    private ScoutConfig     scoutConfig;        // shared reference with the brain
+    private float           baseMoveSpeed;      // captured before any cheat tweaks
+    private float           runtimeSpeedMultiplier = 1f;
     private float nextAIDebugLogTime = 0f;
     private bool aiFileLoggerReady = false;
     private bool manualPlayerControl = false;
@@ -293,6 +296,8 @@ public class ScoutAI : MonoBehaviour
 
         Rigidbody2D rb = GetComponent<Rigidbody2D>();
         if (rb != null) rb.bodyType = RigidbodyType2D.Kinematic;
+
+        baseMoveSpeed = moveSpeed;
 
         ScoutConfig cfg = new ScoutConfig
         {
@@ -347,8 +352,35 @@ public class ScoutAI : MonoBehaviour
         brain      = new ScoutBrain(this, transform, cfg, brainState, memory, perception);
         brain.SetGameManager(gameManager);
 
+        // Hold a ref to the same cfg the brain sees so cheats / runtime
+        // tweaks can update fields like moveSpeed and have the AI brain
+        // pick them up without rebuilding the brain.
+        scoutConfig = cfg;
+
+        // Re-apply any runtime cheat speed multiplier left over from the
+        // previous round (CheatCodeManager survives scene reloads).
+        ApplyRuntimeSpeedMultiplier(runtimeSpeedMultiplier);
+
         currentState = State.Idle;
     }
+
+    /// <summary>
+    /// Multiplies the scout's base move speed by the supplied factor and
+    /// keeps the AI brain in sync (so AI mode and Manual mode both react
+    /// to the cheat). Pass 1.0 to clear any previous boost / slow-down.
+    /// </summary>
+    public void ApplyRuntimeSpeedMultiplier(float multiplier)
+    {
+        if (multiplier < 0.05f) multiplier = 0.05f;
+        runtimeSpeedMultiplier = multiplier;
+
+        float baseSpeed = baseMoveSpeed > 0f ? baseMoveSpeed : moveSpeed;
+        moveSpeed = baseSpeed * multiplier;
+        if (scoutConfig != null) scoutConfig.moveSpeed = moveSpeed;
+    }
+
+    /// <summary>Currently applied runtime speed multiplier (1.0 = normal).</summary>
+    public float RuntimeSpeedMultiplier => runtimeSpeedMultiplier;
 
     /// <summary>
     /// Scene/prefab drift guard.
