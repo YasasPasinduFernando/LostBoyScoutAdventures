@@ -31,6 +31,10 @@ using UnityEngine.InputSystem.Controls;
 ///                 time it's typed (clamped to a sensible max).
 ///   speeddown  -> divides the scout's runtime move-speed by 1.5 each
 ///                 time it's typed (clamped to a sensible min).
+///   day        -> forces daytime immediately.
+///   night      -> forces night immediately.
+///   rain       -> forces rain on immediately.
+///   clear      -> clears rain and returns to day.
 ///
 /// All cheat state is wiped automatically when the player navigates back
 /// to the main menu (from the pause menu, from the win/lose screen, or
@@ -111,7 +115,7 @@ public class CheatCodeManager : MonoBehaviour
     // hypothetical shorter prefix.
     private static readonly string[] CheatWords =
     {
-        "speeddown", "speedup", "eternal", "unkill", "energy", "water", "food", "slow", "run"
+        "speeddown", "speedup", "eternal", "unkill", "energy", "water", "night", "clear", "rain", "food", "slow", "run", "day"
     };
 
     // Singleton handle so external scripts (GameManager.LoseGame) can ask
@@ -379,6 +383,18 @@ public class CheatCodeManager : MonoBehaviour
             case "slow":
                 StepSpeedMultiplier(1f / SpeedStepFactor);
                 break;
+            case "day":
+                ForceDay();
+                break;
+            case "night":
+                ForceNight();
+                break;
+            case "rain":
+                ForceRain();
+                break;
+            case "clear":
+                ForceClearWeather();
+                break;
         }
     }
 
@@ -489,6 +505,46 @@ public class CheatCodeManager : MonoBehaviour
 
         if (logCheatActivations) Debug.Log("[CheatCodeManager] " + toast);
         ShowNotification(toast);
+    }
+
+    /// <summary>Forces daytime via GameManager.SetNight(false).</summary>
+    public void ForceDay()
+    {
+        if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
+        if (gameManager == null) return;
+        gameManager.SetNight(false);
+        if (logCheatActivations) Debug.Log("[CheatCodeManager] Day forced.");
+        ShowNotification("Cheat activated: Day");
+    }
+
+    /// <summary>Forces nighttime via GameManager.SetNight(true).</summary>
+    public void ForceNight()
+    {
+        if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
+        if (gameManager == null) return;
+        gameManager.SetNight(true);
+        if (logCheatActivations) Debug.Log("[CheatCodeManager] Night forced.");
+        ShowNotification("Cheat activated: Night");
+    }
+
+    /// <summary>Forces rain on via GameManager.SetRain(true).</summary>
+    public void ForceRain()
+    {
+        if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
+        if (gameManager == null) return;
+        gameManager.SetRain(true);
+        if (logCheatActivations) Debug.Log("[CheatCodeManager] Rain forced on.");
+        ShowNotification("Cheat activated: Rain");
+    }
+
+    /// <summary>Clears weather (day + no rain) via GameManager.ClearWeather().</summary>
+    public void ForceClearWeather()
+    {
+        if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
+        if (gameManager == null) return;
+        gameManager.ClearWeather();
+        if (logCheatActivations) Debug.Log("[CheatCodeManager] Weather cleared.");
+        ShowNotification("Cheat activated: Clear weather");
     }
 
     /// <summary>

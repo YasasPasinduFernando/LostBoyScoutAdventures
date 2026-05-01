@@ -745,6 +745,10 @@ public class MainMenuPauseController : MonoBehaviour
             "- unkill    -> toggle ON/OFF: enemy kill attempts are blocked.\n" +
             "- run       -> increase scout speed step-by-step (x1.5 each use, max cap).\n" +
             "- slow      -> decrease scout speed step-by-step (/1.5 each use, min floor).\n" +
+            "- day       -> force daytime immediately.\n" +
+            "- night     -> force night immediately.\n" +
+            "- rain      -> force rain immediately.\n" +
+            "- clear     -> clear rain and return to day.\n" +
             "Notes:\n" +
             "- Codes work in both Manual and AI modes.\n" +
             "- Codes only work during an active round (not in menu/pause/help).\n" +
