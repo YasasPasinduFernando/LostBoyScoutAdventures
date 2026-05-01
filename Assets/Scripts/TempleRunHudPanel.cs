@@ -262,7 +262,7 @@ public class TempleRunHudPanel : MonoBehaviour
         text.color = color;
         text.alignment = alignment;
         text.fontStyle = style;
-        text.enableWordWrapping = false;
+        text.textWrappingMode = TextWrappingModes.NoWrap;
         text.overflowMode = TextOverflowModes.Overflow;
         text.characterSpacing = 1f;
         text.raycastTarget = false;
@@ -297,7 +297,7 @@ public class TempleRunHudPanel : MonoBehaviour
         label.color = color;
         label.fontStyle = FontStyles.Bold;
         label.alignment = TextAlignmentOptions.MidlineLeft;
-        label.enableWordWrapping = false;
+        label.textWrappingMode = TextWrappingModes.NoWrap;
         label.overflowMode = TextOverflowModes.Overflow;
         label.enableAutoSizing = false;
         label.raycastTarget = false;

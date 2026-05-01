@@ -126,7 +126,7 @@ public class EnvironmentAnnouncementOverlay : MonoBehaviour
         if (label == null) label = textObject.AddComponent<TextMeshProUGUI>();
         label.alignment = TextAlignmentOptions.Center;
         label.fontSize = fontSize;
-        label.enableWordWrapping = false;
+        label.textWrappingMode = TextWrappingModes.NoWrap;
 
         Transform warningExisting = canvas.transform.Find("Environment Warning Panel");
         GameObject warningObject = warningExisting != null ? warningExisting.gameObject : new GameObject("Environment Warning Panel");
@@ -165,7 +165,7 @@ public class EnvironmentAnnouncementOverlay : MonoBehaviour
         if (warningLabel == null) warningLabel = warningTextObject.AddComponent<TextMeshProUGUI>();
         warningLabel.alignment = TextAlignmentOptions.Center;
         warningLabel.fontSize = warningFontSize;
-        warningLabel.enableWordWrapping = false;
+        warningLabel.textWrappingMode = TextWrappingModes.NoWrap;
     }
 
     private void SetVisible(bool visible, float alpha)

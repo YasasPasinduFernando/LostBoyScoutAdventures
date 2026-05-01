@@ -29,7 +29,7 @@ public class ScoutActionLabelView : MonoBehaviour
         label.alignment = TextAlignmentOptions.Center;
         label.fontSize = fontSize;
         label.sortingOrder = sortingOrder;
-        label.enableWordWrapping = false;
+        label.textWrappingMode = TextWrappingModes.NoWrap;
         label.text = "Exploring";
     }
 
