@@ -1040,6 +1040,17 @@ public class GameManager : MonoBehaviour
     public void LoseGame(string reason)
     {
         if (win || lose) return;
+
+        // Cheat hook: when the "unkill" cheat is on, lose reasons coming
+        // from a predator catch (wolf / lion / etc.) are ignored so the
+        // scout survives the attack. Stat-based reasons (Starved /
+        // Dehydrated / Exhausted) are not blocked here - that's eternal
+        // mode's responsibility.
+        if (CheatCodeManager.ShouldBlockEnemyKill(reason))
+        {
+            return;
+        }
+
         lose = true;
         ClearPendingRescueHold();
         Debug.Log("LOSE: " + reason);

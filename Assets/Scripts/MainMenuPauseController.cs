@@ -103,6 +103,7 @@ public class MainMenuPauseController : MonoBehaviour
     private bool selectedDebugMode = false;
     private bool selectedAutoFoodWaterAi = true;
     private bool selectedFixedEnergyLevel = false;
+    private bool selectedSoundOn = true;
     private ScoutAI scoutAI;
     private GameManager gameManager;
 
@@ -115,9 +116,28 @@ public class MainMenuPauseController : MonoBehaviour
     private static bool pendingRestartDebugMode = false;
     private static bool pendingRestartAutoFoodWaterAi = true;
     private static bool pendingRestartFixedEnergyLevel = false;
+    private static bool pendingRestartSoundOn = true;
     private static bool globalDebugModeEnabled = false;
 
     public static bool IsDebugModeEnabledGlobal() => globalDebugModeEnabled;
+
+    /// <summary>
+    /// True while the player is actually playing a round (no menu, no pause,
+    /// no win/lose). Used by gameplay systems (e.g. CheatCodeManager) so they
+    /// only act while the round is live.
+    /// </summary>
+    public bool IsActiveGameplay
+    {
+        get
+        {
+            if (!gameStarted) return false;
+            if (isPaused) return false;
+            if (mainMenuPanel != null && mainMenuPanel.activeSelf) return false;
+            if (pauseMenuPanel != null && pauseMenuPanel.activeSelf) return false;
+            if (helpMenuPanel != null && helpMenuPanel.activeSelf) return false;
+            return true;
+        }
+    }
 
     private Button easyButton;
     private Button normalButton;
@@ -126,6 +146,7 @@ public class MainMenuPauseController : MonoBehaviour
     private Button debugModeButton;
     private Button autoFoodWaterAiButton;
     private Button fixedEnergyLevelButton;
+    private Button soundButton;
     private Transform mainMenuPrimaryGroup;
     private Transform mainMenuOptionsGroup;
     private Transform mainMenuLevelSelectGroup;
@@ -152,6 +173,7 @@ public class MainMenuPauseController : MonoBehaviour
             selectedDebugMode = pendingRestartDebugMode;
             selectedAutoFoodWaterAi = pendingRestartAutoFoodWaterAi;
             selectedFixedEnergyLevel = pendingRestartFixedEnergyLevel;
+            selectedSoundOn = pendingRestartSoundOn;
             hasPendingRestartMode = false;
             StartGameInternal();
             return;
@@ -166,13 +188,19 @@ public class MainMenuPauseController : MonoBehaviour
             selectedDebugMode = pendingRestartDebugMode;
             selectedAutoFoodWaterAi = pendingRestartAutoFoodWaterAi;
             selectedFixedEnergyLevel = pendingRestartFixedEnergyLevel;
+            selectedSoundOn = pendingRestartSoundOn;
             hasPendingShowMainMenu = false;
             RefreshDifficultyToggleVisuals();
             RefreshAutoRescueVisuals();
             RefreshDebugModeVisuals();
             RefreshAutoFoodWaterAiVisuals();
             RefreshFixedEnergyLevelVisuals();
+            RefreshSoundVisuals();
         }
+
+        // Apply current sound preference now so the very first frame
+        // already respects the previously-chosen mute state.
+        ApplySelectedSoundOn();
 
         ShowMainMenu();
     }
@@ -256,6 +284,7 @@ public class MainMenuPauseController : MonoBehaviour
             pendingRestartDebugMode = selectedDebugMode;
             pendingRestartAutoFoodWaterAi = selectedAutoFoodWaterAi;
             pendingRestartFixedEnergyLevel = selectedFixedEnergyLevel;
+            pendingRestartSoundOn = selectedSoundOn;
             hasPendingRestartMode = true;
             Time.timeScale = 1f;
             SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
@@ -278,6 +307,7 @@ public class MainMenuPauseController : MonoBehaviour
         ApplySelectedDebugMode();
         ApplySelectedAutoFoodWaterAi();
         ApplySelectedFixedEnergyLevel();
+        ApplySelectedSoundOn();
         ApplySelectedControlMode();
 
         if (mainMenuPanel != null) mainMenuPanel.SetActive(false);
@@ -295,6 +325,7 @@ public class MainMenuPauseController : MonoBehaviour
         pendingRestartDebugMode = selectedDebugMode;
         pendingRestartAutoFoodWaterAi = selectedAutoFoodWaterAi;
         pendingRestartFixedEnergyLevel = selectedFixedEnergyLevel;
+        pendingRestartSoundOn = selectedSoundOn;
         hasPendingRestartMode = true;
     }
 
@@ -347,6 +378,7 @@ public class MainMenuPauseController : MonoBehaviour
         pendingRestartDebugMode = selectedDebugMode;
         pendingRestartAutoFoodWaterAi = selectedAutoFoodWaterAi;
         pendingRestartFixedEnergyLevel = selectedFixedEnergyLevel;
+        pendingRestartSoundOn = selectedSoundOn;
         hasPendingRestartMode = false;
         hasPendingShowMainMenu = true;
         Time.timeScale = 1f;
@@ -531,6 +563,7 @@ public class MainMenuPauseController : MonoBehaviour
         RefreshAutoFoodWaterAiVisuals();
         RefreshFixedEnergyLevelVisuals();
         RefreshDebugModeVisuals();
+        RefreshSoundVisuals();
     }
 
     private void BuildPrimaryGroup(Transform parent)
@@ -575,6 +608,9 @@ public class MainMenuPauseController : MonoBehaviour
         EnsureSectionLabel(parent, "DebugModeLabel", "DEBUG MODE");
         debugModeButton = EnsureToggleButton(parent, "DebugModeButton", "DEBUG MODE: OFF",
             () => { selectedDebugMode = !selectedDebugMode; RefreshDebugModeVisuals(); });
+        EnsureSectionLabel(parent, "SoundLabel", "SOUND");
+        soundButton = EnsureToggleButton(parent, "SoundButton", "SOUND: ON",
+            () => { selectedSoundOn = !selectedSoundOn; ApplySelectedSoundOn(); RefreshSoundVisuals(); });
         EnsureSectionSpacer(parent, "BackSpacer", 8f);
         EnsureMenuButton(parent, "BackButton", "BACK", ShowPrimaryMenu, SecondaryButtonColor, ButtonHeight);
     }
@@ -687,6 +723,15 @@ public class MainMenuPauseController : MonoBehaviour
             "- Collect food and water when you need them.\n" +
             "- Avoid the wolf.\n" +
             "- Reach the exit (or get rescued by the helicopter) to win.");
+
+        EnsureHelpSection(contentRoot, "CheatCodesSection", "6. CHEAT CODES",
+            "Type these words during gameplay - no Enter key needed:\n" +
+            "- food    -> spawn one food item near the scout.\n" +
+            "- water   -> spawn one water item near the scout.\n" +
+            "- energy  -> set scout energy to maximum.\n" +
+            "- eternal -> toggle Eternal Mode (hunger / water / energy stay full).\n" +
+            "- unkill  -> toggle Unkill Mode (no death from enemy attacks).\n" +
+            "Cheats only fire while a round is running, never inside menus.");
 
         EnsureSectionSpacer(contentRoot, "HelpEndSpacer", 12f);
         EnsureMenuButton(contentRoot, "HelpBackButton", "BACK", HideHelpMenu, SecondaryButtonColor, ButtonHeight);
@@ -1312,6 +1357,18 @@ public class MainMenuPauseController : MonoBehaviour
         if (label != null) label.text = selectedFixedEnergyLevel ? "FIX ENERGY: ON" : "FIX ENERGY: OFF";
     }
 
+    private void RefreshSoundVisuals()
+    {
+        if (soundButton == null) return;
+        Image img = soundButton.GetComponent<Image>();
+        if (img != null) img.color = selectedSoundOn ? ToggleOnColor : ToggleOffColor;
+
+        Transform textTr = soundButton.transform.Find("Text");
+        if (textTr == null) return;
+        Text label = textTr.GetComponent<Text>();
+        if (label != null) label.text = selectedSoundOn ? "SOUND: ON" : "SOUND: OFF";
+    }
+
     // ------------------------------------------------------------------
     //  Group switching + setting application
     // ------------------------------------------------------------------
@@ -1414,6 +1471,17 @@ public class MainMenuPauseController : MonoBehaviour
     {
         if (scoutAI == null) scoutAI = FindFirstObjectByType<ScoutAI>();
         if (scoutAI != null) scoutAI.SetFixedEnergyLevelEnabled(selectedFixedEnergyLevel);
+    }
+
+    /// <summary>
+    /// Applies the current SOUND ON/OFF preference globally by driving
+    /// AudioListener.volume + AudioListener.pause. This affects every
+    /// AudioSource in the scene without needing per-source plumbing.
+    /// </summary>
+    private void ApplySelectedSoundOn()
+    {
+        AudioListener.volume = selectedSoundOn ? 1f : 0f;
+        AudioListener.pause  = !selectedSoundOn;
     }
 
     private bool IsRoundEndedInGameManager()

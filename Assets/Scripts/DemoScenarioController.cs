@@ -112,6 +112,98 @@ public class DemoScenarioController : MonoBehaviour
         Show("Water added", new Color(0.42f, 0.86f, 1f, 1f));
     }
 
+    /// <summary>
+    /// Spawns a food pickup in a small ring around an arbitrary anchor (used
+    /// by the cheat-code system so the pickup appears near the player rather
+    /// than at a random map-wide position). Returns the spawned clone or
+    /// null if no template/anchor was usable.
+    /// </summary>
+    public ItemPickup SpawnFoodNearAnchor(Vector2 anchor, float minRadius, float maxRadius, float avoidRadius = 0.6f)
+    {
+        CaptureTemplatesAndBounds();
+        if (foodTemplate == null) return null;
+        return SpawnCloneAtNearbyPoint(foodTemplate, "Food", anchor, minRadius, maxRadius, avoidRadius);
+    }
+
+    /// <summary>
+    /// Same as <see cref="SpawnFoodNearAnchor"/> but for water pickups.
+    /// </summary>
+    public ItemPickup SpawnWaterNearAnchor(Vector2 anchor, float minRadius, float maxRadius, float avoidRadius = 0.6f)
+    {
+        CaptureTemplatesAndBounds();
+        if (waterTemplate == null) return null;
+        return SpawnCloneAtNearbyPoint(waterTemplate, "Water", anchor, minRadius, maxRadius, avoidRadius);
+    }
+
+    // Picks a random offset in a ring around the anchor, validates the point
+    // is inside the playable map and not overlapping a non-pickup collider,
+    // and clones the supplied template there. Falls back to a safe close
+    // offset when validation cannot be satisfied (so the cheat never feels
+    // dead).
+    private ItemPickup SpawnCloneAtNearbyPoint(ItemPickup template, string prefix,
+                                               Vector2 anchor, float minRadius, float maxRadius,
+                                               float avoidRadius)
+    {
+        if (template == null) return null;
+
+        float minR = Mathf.Max(0.05f, Mathf.Min(minRadius, maxRadius));
+        float maxR = Mathf.Max(minR + 0.1f, maxRadius);
+
+        Vector2 chosen = anchor + new Vector2(minR + 0.5f, 0f);
+        bool found = false;
+
+        int attempts = Mathf.Max(8, randomPositionAttempts / 2);
+        for (int i = 0; i < attempts; i++)
+        {
+            float angle = Random.Range(0f, Mathf.PI * 2f);
+            float radius = Random.Range(minR, maxR);
+            Vector2 candidate = anchor + new Vector2(Mathf.Cos(angle) * radius, Mathf.Sin(angle) * radius);
+
+            if (boundsReady && !resourceBounds.Contains(new Vector3(candidate.x, candidate.y, resourceBounds.center.z))) continue;
+            if (IsBlockedForPickupSpawn(candidate, avoidRadius)) continue;
+
+            chosen = candidate;
+            found = true;
+            break;
+        }
+
+        // Fallback: even when we couldn't find a clean ring point, still
+        // spawn near the anchor so the cheat always produces feedback.
+        if (!found)
+        {
+            chosen = anchor + new Vector2(minR, 0f);
+        }
+
+        ItemPickup clone = Instantiate(template,
+            new Vector3(chosen.x, chosen.y, template.transform.position.z),
+            template.transform.rotation);
+        clone.name = prefix + "_" + Random.Range(100, 999);
+        clone.gameObject.SetActive(true);
+        return clone;
+    }
+
+    // Returns true when a candidate spawn point overlaps something we must
+    // not bury the pickup inside (the scout, predators, walls, etc.). Other
+    // pickups are intentionally allowed to overlap because the existing
+    // refill logic already places multiple pickups close together when the
+    // map is dense.
+    private static bool IsBlockedForPickupSpawn(Vector2 candidate, float avoidRadius)
+    {
+        Collider2D[] hits = Physics2D.OverlapCircleAll(candidate, Mathf.Max(0.05f, avoidRadius));
+        for (int i = 0; i < hits.Length; i++)
+        {
+            Collider2D hit = hits[i];
+            if (hit == null) continue;
+            if (hit.GetComponent<ItemPickup>() != null) continue;
+            if (hit.CompareTag("Player") || hit.CompareTag("Wolf") || hit.CompareTag("Lion") || hit.CompareTag("Exit"))
+            {
+                return true;
+            }
+            if (!hit.isTrigger) return true;
+        }
+        return false;
+    }
+
     private void MaintainMinimumPickups()
     {
         int foodCount = CountPickups(ItemPickup.PickupType.Food);
