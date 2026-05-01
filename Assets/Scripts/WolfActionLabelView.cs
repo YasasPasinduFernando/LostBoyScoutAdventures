@@ -30,7 +30,7 @@ public class WolfActionLabelView : MonoBehaviour
         label.alignment = TextAlignmentOptions.Center;
         label.fontSize = fontSize;
         label.sortingOrder = sortingOrder;
-        label.enableWordWrapping = false;
+        label.textWrappingMode = TextWrappingModes.NoWrap;
         label.outlineWidth = 0.2f;
         label.outlineColor = new Color(0f, 0f, 0f, 0.9f);
         label.text = "Patrolling";

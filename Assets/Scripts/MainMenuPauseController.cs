@@ -241,11 +241,30 @@ public class MainMenuPauseController : MonoBehaviour
 #if ENABLE_INPUT_SYSTEM
         Keyboard kb = Keyboard.current;
         if (kb != null && kb.escapeKey.wasPressedThisFrame) return true;
-        if (kb != null && kb.pKey.wasPressedThisFrame) return true;
+        if (PauseFallbackKeyPressedNewInput(kb)) return true;
 #endif
 
         return false;
     }
+
+#if ENABLE_INPUT_SYSTEM
+    /// <summary>
+    /// Honors <see cref="pauseFallbackKey"/> when only the new Input System is active (no legacy manager).
+    /// </summary>
+    private bool PauseFallbackKeyPressedNewInput(Keyboard kb)
+    {
+        if (kb == null) return false;
+        switch (pauseFallbackKey)
+        {
+            case KeyCode.P: return kb.pKey.wasPressedThisFrame;
+            case KeyCode.Escape: return kb.escapeKey.wasPressedThisFrame;
+            case KeyCode.Space: return kb.spaceKey.wasPressedThisFrame;
+            case KeyCode.Return:
+            case KeyCode.KeypadEnter: return kb.enterKey.wasPressedThisFrame;
+            default: return false;
+        }
+    }
+#endif
 
     public void StartGame()
     {
@@ -582,6 +601,8 @@ public class MainMenuPauseController : MonoBehaviour
     {
         EnsureSectionLabel(parent, "PlayModeLabel", "PLAY MODE");
         EnsureMenuButton(parent, "PlayButton", "PLAY (AI)", StartGameAI, PrimaryButtonColor, ButtonHeight);
+        // Extra gap so AI vs Manual buttons don't visually butt together (outline shadows).
+        EnsureSectionSpacer(parent, "PlayAiManualGap", 12f);
         EnsureMenuButton(parent, "ManualPlayButton", "MANUAL PLAY", StartGameManual, SecondaryButtonColor, ButtonHeight);
         EnsureSectionSpacer(parent, "MoreSpacer", 6f);
         EnsureMenuButton(parent, "OptionsButton", "OPTIONS", ShowOptionsMenu, TertiaryButtonColor, ButtonHeight);

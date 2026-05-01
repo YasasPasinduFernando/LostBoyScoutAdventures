@@ -578,4 +578,15 @@ public class LionAI : MonoBehaviour
         brainState.HasLastSeen = false;
         brainState.CurrentTarget = patrolTarget;
     }
+
+    // ---------------------------------------------------------------
+    // GIZMOS (matches WolfAI patrol visualization)
+    // ---------------------------------------------------------------
+
+    private void OnDrawGizmosSelected()
+    {
+        Vector3 center = Application.isPlaying ? (Vector3)homePosition : transform.position;
+        Gizmos.color = Color.yellow;
+        Gizmos.DrawWireSphere(center, patrolRange);
+    }
 }
