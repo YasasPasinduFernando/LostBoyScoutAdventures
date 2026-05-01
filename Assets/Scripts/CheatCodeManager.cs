@@ -111,7 +111,7 @@ public class CheatCodeManager : MonoBehaviour
     // hypothetical shorter prefix.
     private static readonly string[] CheatWords =
     {
-        "speeddown", "speedup", "eternal", "unkill", "energy", "water", "food"
+        "speeddown", "speedup", "eternal", "unkill", "energy", "water", "food", "slow", "run"
     };
 
     // Singleton handle so external scripts (GameManager.LoseGame) can ask
@@ -371,8 +371,14 @@ public class CheatCodeManager : MonoBehaviour
             case "energy":    MaxEnergy();             break;
             case "eternal":   SetEternalMode(!eternalMode); break;
             case "unkill":    SetUnkillMode(!unkillMode);   break;
-            case "speedup":   StepSpeedMultiplier(SpeedStepFactor);        break;
-            case "speeddown": StepSpeedMultiplier(1f / SpeedStepFactor);   break;
+            case "speedup":
+            case "run":
+                StepSpeedMultiplier(SpeedStepFactor);
+                break;
+            case "speeddown":
+            case "slow":
+                StepSpeedMultiplier(1f / SpeedStepFactor);
+                break;
         }
     }
 

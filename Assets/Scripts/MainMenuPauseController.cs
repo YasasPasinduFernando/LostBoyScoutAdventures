@@ -737,17 +737,19 @@ public class MainMenuPauseController : MonoBehaviour
             "- Reach the exit (or get rescued by the helicopter) to win.");
 
         EnsureHelpSection(contentRoot, "CheatCodesSection", "6. CHEAT CODES",
-            "Type these words during gameplay - no Enter key needed:\n" +
-            "- food      -> spawn one food item near the scout.\n" +
-            "- water     -> spawn one water item near the scout.\n" +
-            "- energy    -> set scout energy to maximum.\n" +
-            "- eternal   -> toggle Eternal Mode (hunger / water / energy stay full).\n" +
-            "- unkill    -> toggle Unkill Mode (no death from enemy attacks).\n" +
-            "- speedup   -> make the scout faster (each type x1.5, capped).\n" +
-            "- speeddown -> make the scout slower (each type /1.5, floored).\n" +
-            "Esc / P still pauses the game while cheats are active.\n" +
-            "Cheats only fire while a round is running, never inside menus,\n" +
-            "and they reset automatically when you go back to the main menu.");
+            "Type these words during gameplay (A-Z only) - no Enter key needed:\n" +
+            "- food      -> spawn one food pickup near the scout.\n" +
+            "- water     -> spawn one water pickup near the scout.\n" +
+            "- energy    -> instantly set scout energy to 100.\n" +
+            "- eternal   -> toggle ON/OFF: hunger, water, and energy stay at max.\n" +
+            "- unkill    -> toggle ON/OFF: enemy kill attempts are blocked.\n" +
+            "- speedup   -> increase scout speed step-by-step (x1.5 each use, max cap).\n" +
+            "- speeddown -> decrease scout speed step-by-step (/1.5 each use, min floor).\n" +
+            "Notes:\n" +
+            "- Codes work in both Manual and AI modes.\n" +
+            "- Codes only work during an active round (not in menu/pause/help).\n" +
+            "- Esc / P still pauses normally while cheats are active.\n" +
+            "- Going back to Main Menu resets all cheat effects.");
 
         EnsureSectionSpacer(contentRoot, "HelpEndSpacer", 12f);
         EnsureMenuButton(contentRoot, "HelpBackButton", "BACK", HideHelpMenu, SecondaryButtonColor, ButtonHeight);
