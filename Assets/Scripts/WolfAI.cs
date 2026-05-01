@@ -460,26 +460,31 @@ public class WolfAI : MonoBehaviour
     /// (distance check) and from the physics callbacks below, all of
     /// which funnel here so the lose UI fires exactly once.
     /// </summary>
-    private void CatchScout()
+    private bool CatchScout()
     {
-        if (caughtScout) return;
+        if (caughtScout) return true;
 
         if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
-        if (gameManager != null && (gameManager.win || gameManager.lose)) return;
+        if (gameManager != null && (gameManager.win || gameManager.lose)) return true;
         if (gameManager != null && gameManager.IsHelicopterExtractionActive)
         {
             // During active extraction lock, ignore catch overlap so rescue can complete.
-            return;
+            return false;
         }
         if (IsScoutInsideShelterZone())
         {
             // Shelter is a safe zone: wolf must not kill the scout there.
-            return;
+            return false;
+        }
+        if (CheatCodeManager.ShouldBlockEnemyKill("Killed by Wolf"))
+        {
+            return false;
         }
 
         caughtScout = true;
         if (gameManager != null) gameManager.LoseGame("Killed by Wolf");
         else Debug.LogWarning("WolfAI.CatchScout: no GameManager found, cannot trigger lose UI.");
+        return true;
     }
 
     private void OnCollisionEnter2D(Collision2D collision)

@@ -336,25 +336,30 @@ public class LionAI : MonoBehaviour
         }
     }
 
-    private void CatchScout()
+    private bool CatchScout()
     {
-        if (caughtScout) return;
+        if (caughtScout) return true;
 
         if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
-        if (gameManager != null && (gameManager.win || gameManager.lose)) return;
+        if (gameManager != null && (gameManager.win || gameManager.lose)) return true;
         if (gameManager != null && gameManager.IsHelicopterExtractionActive)
         {
             // During active extraction lock, ignore catch overlap so rescue can complete.
-            return;
+            return false;
         }
         if (IsScoutInsideShelterZone())
         {
             // Shelter is a safe zone: lion must not kill the scout there.
-            return;
+            return false;
+        }
+        if (CheatCodeManager.ShouldBlockEnemyKill("Killed by Lion"))
+        {
+            return false;
         }
 
         caughtScout = true;
         if (gameManager != null) gameManager.LoseGame("Killed by Lion");
+        return true;
     }
 
     private void OnCollisionEnter2D(Collision2D collision)

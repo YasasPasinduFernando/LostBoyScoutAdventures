@@ -71,7 +71,7 @@ namespace LostBoyScout.AI
         private readonly WolfConfig      cfg;
         private readonly WolfBrainState  state;
         private readonly Transform       selfTr;
-        private readonly Action          onCatch;
+        private readonly Func<bool>      onCatch;
         private readonly SteeringAgent   steering;
         private readonly BehaviorTree    tree;
 
@@ -93,7 +93,7 @@ namespace LostBoyScout.AI
         public WolfBrainState State => state;
         public BehaviorTree   Tree  => tree;
 
-        public WolfBrain(Transform self, WolfConfig config, WolfBrainState state, Action onCatch)
+        public WolfBrain(Transform self, WolfConfig config, WolfBrainState state, Func<bool> onCatch)
         {
             this.cfg     = config;
             this.state   = state;
@@ -216,9 +216,15 @@ namespace LostBoyScout.AI
         {
             if (state.Caught) return NodeStatus.Success;
 
+            bool accepted = onCatch == null || onCatch.Invoke();
+            if (!accepted)
+            {
+                state.ModeLabel = "Chase";
+                return NodeStatus.Failure;
+            }
+
             state.Caught    = true;
             state.ModeLabel = "Catch";
-            onCatch?.Invoke();
             return NodeStatus.Success;
         }
 
