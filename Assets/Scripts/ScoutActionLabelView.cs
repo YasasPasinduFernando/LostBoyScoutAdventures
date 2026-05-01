@@ -58,7 +58,12 @@ public class ScoutActionLabelView : MonoBehaviour
 
         if (scout.DangerDetected || scout.currentState == ScoutAI.State.EscapeDanger)
         {
-            return "Fleeing wolf";
+            string r = scout.CurrentReason ?? string.Empty;
+            if (r.IndexOf("predators", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                return "Fleeing predators";
+            if (r.IndexOf("lion", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                return "Fleeing lion";
+            return "Fleeing predator";
         }
 
         if (scout.currentState == ScoutAI.State.HelicopterRescue)
