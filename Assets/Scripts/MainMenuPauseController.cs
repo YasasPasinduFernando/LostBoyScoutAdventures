@@ -601,6 +601,8 @@ public class MainMenuPauseController : MonoBehaviour
     {
         EnsureSectionLabel(parent, "PlayModeLabel", "PLAY MODE");
         EnsureMenuButton(parent, "PlayButton", "PLAY (AI)", StartGameAI, PrimaryButtonColor, ButtonHeight);
+        // Extra gap so AI vs Manual buttons don't visually butt together (outline shadows).
+        EnsureSectionSpacer(parent, "PlayAiManualGap", 12f);
         EnsureMenuButton(parent, "ManualPlayButton", "MANUAL PLAY", StartGameManual, SecondaryButtonColor, ButtonHeight);
         EnsureSectionSpacer(parent, "MoreSpacer", 6f);
         EnsureMenuButton(parent, "OptionsButton", "OPTIONS", ShowOptionsMenu, TertiaryButtonColor, ButtonHeight);
