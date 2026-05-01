@@ -1500,7 +1500,7 @@ public class GameManager : MonoBehaviour
                     float timeToRescue = Mathf.Max(0f, rescueUnlockTime - survivalTimer);
                     if (timeToRescue <= 0f)
                     {
-                        s += " | Rescue possible (waiting chance)";
+                        s += " | Rescue possible";
                     }
                     else
                     {
