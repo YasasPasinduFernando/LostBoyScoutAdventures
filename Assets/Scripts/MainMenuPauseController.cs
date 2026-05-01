@@ -743,8 +743,8 @@ public class MainMenuPauseController : MonoBehaviour
             "- energy    -> instantly set scout energy to 100.\n" +
             "- eternal   -> toggle ON/OFF: hunger, water, and energy stay at max.\n" +
             "- unkill    -> toggle ON/OFF: enemy kill attempts are blocked.\n" +
-            "- speedup   -> increase scout speed step-by-step (x1.5 each use, max cap).\n" +
-            "- speeddown -> decrease scout speed step-by-step (/1.5 each use, min floor).\n" +
+            "- run       -> increase scout speed step-by-step (x1.5 each use, max cap).\n" +
+            "- slow      -> decrease scout speed step-by-step (/1.5 each use, min floor).\n" +
             "Notes:\n" +
             "- Codes work in both Manual and AI modes.\n" +
             "- Codes only work during an active round (not in menu/pause/help).\n" +
