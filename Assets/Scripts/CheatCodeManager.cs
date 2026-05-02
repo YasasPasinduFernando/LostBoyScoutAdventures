@@ -37,6 +37,8 @@ using UnityEngine.InputSystem.Controls;
 ///   clear      -> clears rain and returns to day.
 ///   heli       -> triggers the helicopter rescue flow (same entry point as
 ///                 the demo rescue button).
+///   coacola    -> sets scout water to 100 (full hydration bar).
+///   kfc        -> sets scout hunger to 100 (full hunger bar).
 ///
 /// All cheat state is wiped automatically when the player navigates back
 /// to the main menu (from the pause menu, from the win/lose screen, or
@@ -117,7 +119,7 @@ public class CheatCodeManager : MonoBehaviour
     // hypothetical shorter prefix.
     private static readonly string[] CheatWords =
     {
-        "speeddown", "speedup", "eternal", "unkill", "energy", "water", "night", "clear", "rain", "food", "slow", "run", "day", "heli"
+        "speeddown", "speedup", "eternal", "unkill", "energy", "coacola", "water", "night", "clear", "rain", "food", "slow", "run", "day", "heli", "kfc"
     };
 
     // Singleton handle so external scripts (GameManager.LoseGame) can ask
@@ -400,6 +402,12 @@ public class CheatCodeManager : MonoBehaviour
             case "heli":
                 TriggerHelicopterRescueFromCheat();
                 break;
+            case "coacola":
+                MaxWater();
+                break;
+            case "kfc":
+                MaxHunger();
+                break;
         }
     }
 
@@ -454,6 +462,26 @@ public class CheatCodeManager : MonoBehaviour
         scout.energy = 100f;
         if (logCheatActivations) Debug.Log("[CheatCodeManager] energy maxed.");
         ShowNotification("Cheat activated: Energy maxed");
+    }
+
+    /// <summary>Sets the scout's water bar to 100 (cheat: coacola).</summary>
+    public void MaxWater()
+    {
+        if (scout == null) scout = FindFirstObjectByType<ScoutAI>();
+        if (scout == null) return;
+        scout.water = 100f;
+        if (logCheatActivations) Debug.Log("[CheatCodeManager] water maxed.");
+        ShowNotification("Cheat activated: Water maxed");
+    }
+
+    /// <summary>Sets the scout's hunger bar to 100 (cheat: kfc).</summary>
+    public void MaxHunger()
+    {
+        if (scout == null) scout = FindFirstObjectByType<ScoutAI>();
+        if (scout == null) return;
+        scout.hunger = 100f;
+        if (logCheatActivations) Debug.Log("[CheatCodeManager] hunger maxed.");
+        ShowNotification("Cheat activated: Hunger maxed");
     }
 
     /// <summary>
