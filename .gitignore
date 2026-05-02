@@ -17,6 +17,9 @@
 /[Aa]ssets/AssetStoreTools*
 /[Aa]ssets/Plugins/Editor/JetBrains*
 
+# Cursor IDE (local workspace – do not share across clones)
+.cursor/
+
 # Visual Studio / Rider / VS Code cache
 .vs/
 .vscode/
