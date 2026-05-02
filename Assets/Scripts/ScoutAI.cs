@@ -278,6 +278,13 @@ public class ScoutAI : MonoBehaviour
 
     public bool IsManualPlayerControl => manualPlayerControl;
 
+    /// <summary>
+    /// Non-zero while the scout overlaps at least one Shelter trigger (same colliders used for energy recovery).
+    /// </summary>
+    public bool IsScoutInsideShelter => shelterTriggerOverlapCount > 0;
+
+    private int shelterTriggerOverlapCount;
+
     // One-shot guard so a fatal condition (starvation, dehydration,
     // exhaustion, wolf catch) is processed exactly once, no matter how
     // many frames or trigger callbacks fire in the same instant.
@@ -1007,6 +1014,7 @@ public class ScoutAI : MonoBehaviour
 
         if (other.CompareTag("Shelter"))
         {
+            shelterTriggerOverlapCount++;
             if (memory != null) memory.RememberShelter(other.transform.position);
         }
         else if (other.CompareTag("Exit"))
@@ -1039,6 +1047,14 @@ public class ScoutAI : MonoBehaviour
             energy += 10f * Time.deltaTime;
             energy  = Mathf.Clamp(energy, 0f, 100f);
         }
+    }
+
+    private void OnTriggerExit2D(Collider2D other)
+    {
+        if (fatalHandled || currentState == State.Lose || currentState == State.Win) return;
+
+        if (other.CompareTag("Shelter"))
+            shelterTriggerOverlapCount = Mathf.Max(0, shelterTriggerOverlapCount - 1);
     }
 
     // ===============================================================
