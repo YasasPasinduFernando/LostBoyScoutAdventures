@@ -147,7 +147,7 @@ public class GameManager : MonoBehaviour
     [Tooltip("Same hold time when the player drives the scout manually (often shorter for responsiveness).")]
     [SerializeField] private float manualHelicopterConeLockTime = 0.45f;
     [Tooltip("Fallback radius used to detect shelter occupancy if a shelter has no Collider2D.")]
-    [SerializeField] private float shelterPickupBlockFallbackRadius = 1.2f;
+    [SerializeField] private float shelterPickupBlockFallbackRadius = 2.4f;
 
     [Header("Weather Visuals (optional)")]
     [Tooltip("Optional ParticleSystem/GameObject shown while isRaining is true.")]
