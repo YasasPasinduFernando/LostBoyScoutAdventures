@@ -771,7 +771,7 @@ public class MainMenuPauseController : MonoBehaviour
             "- rain      -> force rain immediately.\n" +
             "- clear     -> clear rain and return to day.\n" +
             "- heli      -> call the helicopter (starts rescue flow like the rescue button).\n" +
-            "- coacola   -> set water bar to 100.\n" +
+            "- cocacola  -> set water bar to 100.\n" +
             "- kfc       -> set hunger bar to 100.\n" +
             "Notes:\n" +
             "- Codes work in both Manual and AI modes.\n" +
