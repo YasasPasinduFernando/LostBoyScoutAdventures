@@ -35,6 +35,8 @@ using UnityEngine.InputSystem.Controls;
 ///   night      -> forces night immediately.
 ///   rain       -> forces rain on immediately.
 ///   clear      -> clears rain and returns to day.
+///   heli       -> triggers the helicopter rescue flow (same entry point as
+///                 the demo rescue button).
 ///
 /// All cheat state is wiped automatically when the player navigates back
 /// to the main menu (from the pause menu, from the win/lose screen, or
@@ -115,7 +117,7 @@ public class CheatCodeManager : MonoBehaviour
     // hypothetical shorter prefix.
     private static readonly string[] CheatWords =
     {
-        "speeddown", "speedup", "eternal", "unkill", "energy", "water", "night", "clear", "rain", "food", "slow", "run", "day"
+        "speeddown", "speedup", "eternal", "unkill", "energy", "water", "night", "clear", "rain", "food", "slow", "run", "day", "heli"
     };
 
     // Singleton handle so external scripts (GameManager.LoseGame) can ask
@@ -395,7 +397,29 @@ public class CheatCodeManager : MonoBehaviour
             case "clear":
                 ForceClearWeather();
                 break;
+            case "heli":
+                TriggerHelicopterRescueFromCheat();
+                break;
         }
+    }
+
+    /// <summary>
+    /// Calls <see cref="GameManager.TriggerHelicopterRescueNow"/> so the
+    /// helicopter rescue pipeline starts (indicator, pickup guidance, win)
+    /// the same way as the UI rescue button.
+    /// </summary>
+    public void TriggerHelicopterRescueFromCheat()
+    {
+        if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
+        if (gameManager == null)
+        {
+            ShowNotification("Cheat: no GameManager in scene");
+            return;
+        }
+
+        gameManager.TriggerHelicopterRescueNow();
+        if (logCheatActivations) Debug.Log("[CheatCodeManager] heli -> TriggerHelicopterRescueNow()");
+        ShowNotification("Cheat: helicopter rescue triggered");
     }
 
     /// <summary>Spawns one food item near the scout.</summary>
