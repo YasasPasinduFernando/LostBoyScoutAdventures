@@ -37,7 +37,7 @@ using UnityEngine.InputSystem.Controls;
 ///   clear      -> clears rain and returns to day.
 ///   heli       -> triggers the helicopter rescue flow (same entry point as
 ///                 the demo rescue button).
-///   coacola    -> sets scout water to 100 (full hydration bar).
+///   cocacola   -> sets scout water to 100 (full hydration bar).
 ///   kfc        -> sets scout hunger to 100 (full hunger bar).
 ///
 /// All cheat state is wiped automatically when the player navigates back
@@ -119,7 +119,7 @@ public class CheatCodeManager : MonoBehaviour
     // hypothetical shorter prefix.
     private static readonly string[] CheatWords =
     {
-        "speeddown", "speedup", "eternal", "unkill", "energy", "coacola", "water", "night", "clear", "rain", "food", "slow", "run", "day", "heli", "kfc"
+        "speeddown", "speedup", "eternal", "unkill", "energy", "cocacola", "water", "night", "clear", "rain", "food", "slow", "run", "day", "heli", "kfc"
     };
 
     // Singleton handle so external scripts (GameManager.LoseGame) can ask
@@ -402,7 +402,7 @@ public class CheatCodeManager : MonoBehaviour
             case "heli":
                 TriggerHelicopterRescueFromCheat();
                 break;
-            case "coacola":
+            case "cocacola":
                 MaxWater();
                 break;
             case "kfc":
@@ -464,7 +464,7 @@ public class CheatCodeManager : MonoBehaviour
         ShowNotification("Cheat activated: Energy maxed");
     }
 
-    /// <summary>Sets the scout's water bar to 100 (cheat: coacola).</summary>
+    /// <summary>Sets the scout's water bar to 100 (cheat: cocacola).</summary>
     public void MaxWater()
     {
         if (scout == null) scout = FindFirstObjectByType<ScoutAI>();
