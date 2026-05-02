@@ -103,13 +103,13 @@ public class WolfAI : MonoBehaviour
     [SerializeField] private GameManager gameManager;
     [Header("Shelter Safety")]
     [SerializeField, Tooltip("Extra distance around shelter treated as safe zone where wolf should not enter/catch.")]
-    private float shelterSafetyPadding = 0.45f;
+    private float shelterSafetyPadding = 0.9f;
     [SerializeField, Tooltip("Fallback radius if shelter has no collider.")]
-    private float shelterFallbackRadius = 1.2f;
+    private float shelterFallbackRadius = 2.4f;
     [SerializeField, Tooltip("No-go radius around shelter where wolf keeps distance while shelter safety is active.")]
-    private float shelterOuterAvoidRadius = 3.2f;
+    private float shelterOuterAvoidRadius = 6.4f;
     [SerializeField, Tooltip("Extra scout-near-shelter buffer that still counts as shelter-safe (prevents edge re-trigger).")]
-    private float scoutShelterBufferRadius = 1.1f;
+    private float scoutShelterBufferRadius = 2.2f;
     [SerializeField, Tooltip("Seconds to disengage/patrol away after shelter avoidance before normal chase resumes.")]
     private float shelterAvoidDisengageSeconds = 2.4f;
     [SerializeField, Tooltip("After scout leaves shelter, keep chase blocked briefly to avoid instant re-lock at shelter edge.")]
