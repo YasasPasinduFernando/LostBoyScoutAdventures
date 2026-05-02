@@ -1014,7 +1014,13 @@ public class ScoutAI : MonoBehaviour
 
         if (other.CompareTag("Shelter"))
         {
+            bool firstShelterOverlap = shelterTriggerOverlapCount == 0;
             shelterTriggerOverlapCount++;
+            if (firstShelterOverlap)
+            {
+                if (gameManager == null) gameManager = FindFirstObjectByType<GameManager>();
+                if (gameManager != null) gameManager.PlayShelterEnterSfx();
+            }
             if (memory != null) memory.RememberShelter(other.transform.position);
         }
         else if (other.CompareTag("Exit"))

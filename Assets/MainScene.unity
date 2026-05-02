@@ -463,7 +463,7 @@ BoxCollider2D:
     drawMode: 0
     adaptiveTiling: 0
   m_AutoTiling: 0
-  m_Size: {x: 2, y: 2}
+  m_Size: {x: 1, y: 1}
   m_EdgeRadius: 0
 --- !u!212 &175576364
 SpriteRenderer:
@@ -2234,10 +2234,10 @@ MonoBehaviour:
   chaseSfxVolume: 1
   chaseSfxCooldown: 4
   gameManager: {fileID: 0}
-  shelterSafetyPadding: 0.9
-  shelterFallbackRadius: 2.4
-  shelterOuterAvoidRadius: 6.4
-  scoutShelterBufferRadius: 2.2
+  shelterSafetyPadding: 0.45
+  shelterFallbackRadius: 1.2
+  shelterOuterAvoidRadius: 3.2
+  scoutShelterBufferRadius: 1.1
   shelterAvoidDisengageSeconds: 2.4
   shelterScoutCooldownSeconds: 1.4
   autoBoundsFromMap: 1
@@ -8987,6 +8987,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::MainMenuPauseController
   mainMenuPanel: {fileID: 0}
   pauseMenuPanel: {fileID: 0}
+  helpMenuPanel: {fileID: 0}
   mainMenuOverlayColor: {r: 0, g: 0, b: 0, a: 0.45}
   mainMenuOverlaySprite: {fileID: 0}
   preserveSpriteAspect: 1
@@ -8997,6 +8998,8 @@ MonoBehaviour:
   ignoreListenerPauseForMenu: 1
   pauseMenuOverlayColor: {r: 0, g: 0, b: 0, a: 0.6}
   pauseMenuOverlaySprite: {fileID: 0}
+  helpMenuOverlayColor: {r: 0, g: 0, b: 0, a: 0.55}
+  helpMenuOverlaySprite: {fileID: 0}
   pauseWithEscape: 1
   showQuitButton: 1
   pauseFallbackKey: 112
@@ -10376,10 +10379,10 @@ MonoBehaviour:
   chaseSfxVolume: 1
   chaseSfxCooldown: 4
   gameManager: {fileID: 0}
-  shelterSafetyPadding: 0.9
-  shelterFallbackRadius: 2.4
-  shelterOuterAvoidRadius: 6.4
-  scoutShelterBufferRadius: 2.2
+  shelterSafetyPadding: 0.45
+  shelterFallbackRadius: 1.2
+  shelterOuterAvoidRadius: 3.2
+  scoutShelterBufferRadius: 1.1
   shelterAvoidDisengageSeconds: 2.4
   shelterScoutCooldownSeconds: 1.4
   autoBoundsFromMap: 1
@@ -10812,16 +10815,26 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::TempleRunHudPanel
   gameManager: {fileID: 2121310417}
   panelPosition: {x: 14, y: -14}
-  panelSize: {x: 400, y: 300}
+  panelWidth: 290
+  legacyPanelSize: {x: 400, y: 300}
   topPadding: 15
+  bottomPadding: 14
   sidePadding: 20
-  statRowsTopPadding: 12
+  headerToStatsGap: 12
+  rowSpacing: 8
+  statLabelWidth: 64
+  statLabelGap: 8
+  statRowHeight: 22
+  barThickness: 18
   dayNightFontSize: 30
   stateFontSize: 20
   statLabelFontSize: 15
   hungerLabel: Hunger
   waterLabel: Water
   energyLabel: Energy
+  hungerColor: {r: 0.95, g: 0.73, b: 0.22, a: 1}
+  waterColor: {r: 0.34, g: 0.8, b: 1, a: 1}
+  energyColor: {r: 0.6, g: 0.95, b: 0.45, a: 1}
 --- !u!4 &2103549308
 Transform:
   m_ObjectHideFlags: 0
@@ -10900,7 +10913,7 @@ MonoBehaviour:
   requireHelicopterConeForPickup: 1
   helicopterConeLockTime: 1.1
   manualHelicopterConeLockTime: 0.45
-  shelterPickupBlockFallbackRadius: 2.4
+  shelterPickupBlockFallbackRadius: 1.2
   rainEffect: {fileID: 0}
   nightOverlay: {fileID: 700805400}
   rainOverlay: {fileID: 1237436980}
@@ -10928,6 +10941,8 @@ MonoBehaviour:
   foodPickupClip: {fileID: 8300000, guid: 51e19aef83ed5074599731b5f6023626, type: 3}
   waterPickupClip: {fileID: 8300000, guid: abd05e8e9bc4c574097cb6e064cb4777, type: 3}
   pickupVolume: 0.9
+  shelterEnterClip: {fileID: 8300000, guid: cd6b4d2646c1a0d429abd4a610c4ab89, type: 3}
+  shelterEnterVolume: 0.586
   randomiseTimings: 1
   timingJitter: 0.3
 --- !u!4 &2121310418
