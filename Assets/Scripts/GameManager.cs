@@ -1504,7 +1504,7 @@ public class GameManager : MonoBehaviour
                     }
                     else
                     {
-                        s += " | Rescue in " + Mathf.CeilToInt(timeToRescue) + "s";
+                        s += " | Rescue possible in " + Mathf.CeilToInt(timeToRescue) + "s";
                     }
                 }
             }
