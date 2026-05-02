@@ -209,6 +209,11 @@ public class GameManager : MonoBehaviour
     [SerializeField] private AudioClip waterPickupClip;
     [SerializeField, Range(0f, 1f)] private float pickupVolume = 0.9f;
 
+    [Header("Shelter SFX (optional)")]
+    [Tooltip("Short one-shot when the scout first steps into a shelter trigger (safe zone).")]
+    [SerializeField] private AudioClip shelterEnterClip;
+    [SerializeField, Range(0f, 1f)] private float shelterEnterVolume = 0.55f;
+
     private AudioSource rainAmbientSource;
     private AudioSource nightAmbientSource;
     private AudioSource pickupSfxSource;
@@ -1552,6 +1557,18 @@ public class GameManager : MonoBehaviour
         if (clip == null) return;
 
         pickupSfxSource.PlayOneShot(clip, pickupVolume);
+    }
+
+    /// <summary>
+    /// Plays the shelter-entry sting once when the scout enters a shelter
+    /// trigger. Safe when clip is unassigned (no-op).
+    /// </summary>
+    public void PlayShelterEnterSfx()
+    {
+        if (shelterEnterClip == null) return;
+        EnsurePickupSfxSource();
+        if (pickupSfxSource == null) return;
+        pickupSfxSource.PlayOneShot(shelterEnterClip, shelterEnterVolume);
     }
 
     /// <summary>
