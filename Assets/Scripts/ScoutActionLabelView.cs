@@ -77,6 +77,9 @@ public class ScoutActionLabelView : MonoBehaviour
             return "Helicopter pickup";
         }
 
+        if (scout.IsScoutInsideShelter)
+            return "You're safe in the shelter";
+
         if (scout.currentState == ScoutAI.State.RecoverEnergy)
         {
             return "Recovering energy";
@@ -115,6 +118,10 @@ public class ScoutActionLabelView : MonoBehaviour
         {
             return new Color(0.55f, 0.92f, 1f, 1f);
         }
+
+        if (scout.IsScoutInsideShelter)
+            return new Color(0.45f, 0.95f, 0.55f, 1f);
+
         if (scout.currentState == ScoutAI.State.RecoverEnergy)
         {
             return new Color(1f, 0.86f, 0.28f, 1f);
