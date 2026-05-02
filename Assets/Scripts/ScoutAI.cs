@@ -1,6 +1,7 @@
 using UnityEngine;
 using LostBoyScout.AI;
 using System;
+using System.Collections.Generic;
 using System.IO;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
@@ -271,6 +272,9 @@ public class ScoutAI : MonoBehaviour
     private bool warnedLowWater;
     private bool warnedLowEnergy;
     private bool warnedRecoveringEnergy;
+
+    /// <summary>Scratch list for manual-mode threat aggregation (matches ScoutBrain perception rules).</summary>
+    private readonly List<Transform> manualThreatScratch = new List<Transform>(16);
 
     public bool IsManualPlayerControl => manualPlayerControl;
 
@@ -601,6 +605,166 @@ public class ScoutAI : MonoBehaviour
         ExitDistance = 0f;
         ExitDecision = "Manual mode active";
         currentState = isRecoveringEnergy ? State.RecoverEnergy : State.Explore;
+
+        ApplyManualModeHudSignals(isRecoveringEnergy);
+    }
+
+    /// <summary>
+    /// Keeps <see cref="DangerDetected"/>, <see cref="CurrentReason"/>, and <see cref="currentState"/>
+    /// aligned with perception while the behaviour tree is not ticking (manual control).
+    /// </summary>
+    private void ApplyManualModeHudSignals(bool isRecoveringEnergy)
+    {
+        DangerDetected = false;
+
+        bool hungerCrisis = hunger < hungerLowThreshold;
+        bool waterCrisis = water < waterLowThreshold;
+
+        manualThreatScratch.Clear();
+        CollectManualThreatsForHud("Wolf");
+        CollectManualThreatsForHud("Lion");
+
+        Transform nearestThreat = null;
+        float nearestDist = float.MaxValue;
+        for (int i = 0; i < manualThreatScratch.Count; i++)
+        {
+            Transform t = manualThreatScratch[i];
+            if (t == null) continue;
+            float d = Vector2.Distance(transform.position, t.position);
+            if (d < nearestDist)
+            {
+                nearestDist = d;
+                nearestThreat = t;
+            }
+        }
+
+        bool wolfInDangerRange = false;
+        if (nearestThreat != null)
+        {
+            bool inDangerRing = nearestDist <= dangerRange;
+            if (hungerCrisis || waterCrisis)
+                wolfInDangerRange = nearestDist <= crisisWolfPanicRange;
+            else
+                wolfInDangerRange = inDangerRing;
+        }
+
+        // Same priority as ScoutBrain: wolf danger + shelter in exit range → shelter (not flee).
+        if (wolfInDangerRange
+            && !hungerCrisis
+            && !waterCrisis
+            && TryGetManualEmergencyShelter(out _, out float emShelterDist, out Transform emVisible, out bool emFromMem))
+        {
+            if (emShelterDist <= exitDetectRange)
+            {
+                currentState = State.GoToShelter;
+                CurrentReason = "Wolf nearby - taking shelter";
+                CurrentTargetName = emFromMem ? "Shelter @ memory" : (emVisible != null ? emVisible.name : "Shelter");
+                ActiveBTPath = "ManualControl/EmergencyShelter";
+                DangerDetected = false;
+                return;
+            }
+        }
+
+        if (wolfInDangerRange && nearestThreat != null)
+        {
+            currentState = State.EscapeDanger;
+            DangerDetected = true;
+            int n = manualThreatScratch.Count;
+            if (n > 1)
+                CurrentReason = "Fleeing from predators";
+            else if (nearestThreat.CompareTag("Lion"))
+                CurrentReason = "Fleeing from lion";
+            else
+                CurrentReason = "Fleeing from predator";
+            CurrentTargetName = nearestThreat.name;
+            ActiveBTPath = "ManualControl/EscapeDanger";
+            return;
+        }
+
+        if (!isRecoveringEnergy
+            && gameManager != null
+            && (gameManager.isNight || gameManager.isRaining)
+            && !hungerCrisis
+            && !waterCrisis
+            && TryGetManualEmergencyShelter(out _, out _, out Transform visShelter, out bool fromMem))
+        {
+            currentState = State.GoToShelter;
+            CurrentReason = fromMem ? "Shelter from memory" : "GoToShelter - sensed shelter";
+            CurrentTargetName = fromMem ? "Shelter @ memory" : (visShelter != null ? visShelter.name : "Shelter");
+            ActiveBTPath = "ManualControl/GoToShelter";
+        }
+    }
+
+    private void CollectManualThreatsForHud(string tag)
+    {
+        if (perception == null) return;
+
+        GameObject[] predators;
+        try
+        {
+            predators = GameObject.FindGameObjectsWithTag(tag);
+        }
+        catch (UnityException)
+        {
+            return;
+        }
+
+        for (int i = 0; i < predators.Length; i++)
+        {
+            GameObject predator = predators[i];
+            if (predator == null || !predator.activeInHierarchy) continue;
+            Transform tr = predator.transform;
+            if (gameManager != null && gameManager.IsTransformOnHelicopterIndicator(tr)) continue;
+
+            float d = Vector2.Distance(transform.position, tr.position);
+            bool closeEnoughToReact = d <= dangerRange;
+            bool sensed = perception.CanSense(tr.position);
+            bool chasing = ManualPredatorIsChasing(predator) && d <= dangerRange * 1.5f;
+
+            if (sensed || closeEnoughToReact || chasing)
+                manualThreatScratch.Add(tr);
+        }
+    }
+
+    private static bool ManualPredatorIsChasing(GameObject predator)
+    {
+        WolfAI wolf = predator.GetComponent<WolfAI>();
+        if (wolf != null) return wolf.currentState == WolfAI.State.Chase;
+
+        LionAI lion = predator.GetComponent<LionAI>();
+        if (lion != null) return lion.currentState == LionAI.State.Chase;
+
+        return false;
+    }
+
+    private bool TryGetManualEmergencyShelter(out Vector2 pos, out float dist, out Transform visibleTr, out bool fromMemory)
+    {
+        pos = Vector2.zero;
+        dist = float.PositiveInfinity;
+        visibleTr = null;
+        fromMemory = false;
+
+        if (perception != null)
+        {
+            Transform visible = perception.FindNearestDetectableResourceWithTag("Shelter");
+            if (visible != null)
+            {
+                pos = visible.position;
+                dist = Vector2.Distance(transform.position, pos);
+                visibleTr = visible;
+                return true;
+            }
+        }
+
+        if (memory != null && memory.TryGetNearest(memory.knownShelters, transform.position, out Vector2 remembered))
+        {
+            pos = remembered;
+            dist = Vector2.Distance(transform.position, pos);
+            fromMemory = true;
+            return true;
+        }
+
+        return false;
     }
 
     private static Vector2 ReadMovementInput()

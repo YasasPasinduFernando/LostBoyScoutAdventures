@@ -770,6 +770,7 @@ public class MainMenuPauseController : MonoBehaviour
             "- night     -> force night immediately.\n" +
             "- rain      -> force rain immediately.\n" +
             "- clear     -> clear rain and return to day.\n" +
+            "- heli      -> call the helicopter (starts rescue flow like the rescue button).\n" +
             "Notes:\n" +
             "- Codes work in both Manual and AI modes.\n" +
             "- Codes only work during an active round (not in menu/pause/help).\n" +
