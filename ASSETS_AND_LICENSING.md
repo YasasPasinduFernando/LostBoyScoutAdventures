@@ -1,28 +1,26 @@
 # Assets & Licensing Audit
 
-**Status:** Pending explicit license selection and third-party asset clearance.  
-**No blanket MIT/Apache/GPL license is currently applied to this repository.**
+**Status:** **Scoped MIT License applied** (`LICENSE`) to original source code (`Assets/Scripts/**`) and custom shaders (`Assets/Shaders/**`) only.  
+**Third-party audio, stock images, bundled fonts, and pre-built binary builds are explicitly excluded from the MIT license.**
 
-This audit keeps the academic coursework historically intact while clearly separating original source code from third-party assets so developers and students know what may be reused.
+The clean, MIT-only source release archive (`LostBoyScoutAdventure-Source-Scripts-MIT.zip`) is published under release tag **`v1.0.0-source`** and contains **zero** restricted third-party audio, stock images, or meme tracks.
 
 ## Category Breakdown
 
 | Path / Asset Group | Origin / License Status | Redistribution Note |
 |--------------------|-------------------------|---------------------|
-| `Assets/Scripts/**` (34 C# files, 13,624 LOC) | Original academic coursework code (CS6P05ES) | Eligible for permissive licensing (e.g. MIT) once author/academic policy permits. |
-| `Assets/Shaders/**` | Original custom shaders | Same as `Assets/Scripts/**`. |
-| `Assets/Audio/helicopter-helicopter-parakofer-parakofer.mp3` | Viral meme audio track (third-party copyright) | **Do not redistribute under an open-source license.** Replace or remove before relicensing the full repository. |
-| `Assets/Audio/mixkit-*.wav`, `mixkit-*.mp3` | Mixkit Sound Effects Free License | Mixkit permits use inside games/projects, **not** standalone redistribution/sublicensing in open-source asset packs. |
-| `Assets/Audio/hitslab-game-gaming-video-game-music-459876.mp3` | Third-party royalty-free music track | Verify original source license terms before sublicensing or redistributing separately. |
-| `Assets/Audio/ElevenLabs_Deep_tiger_growl,_menacing_and_fierce.mp3` | ElevenLabs generated audio | Subject to ElevenLabs plan/terms at generation time; verify redistribution rights. |
-| `Assets/Sprites/pxfuel.jpg`, `20516.jpg`, `raindrops-window-with-blue-sky.jpg`, `top-view-bright-green-grass-texture-background.jpg` | Third-party stock / wallpaper images | Do not relicense under MIT; verify attribution/source licenses or replace with CC0/original art. |
-| `Assets/Sprites/*.png` (scout, wolf, lion, shelter, food, water, helicopter, exit, etc.) | Mixed custom / edited / generated sprites from coursework | Verify provenance before relicensing as a standalone asset pack. |
-| `Assets/TextMesh Pro/Fonts/**` & `Examples & Extras/Fonts/**` | Mixed bundled Unity / OFL / AFL fonts | Retain individual license files (`OFL.txt`, `AFL.txt`); verify `Electronic Highway Sign.TTF` before redistributing. |
-| `LostBoyScoutAdventure.zip` (`windows-build` release) | Compiled Windows academic build containing the above assets | Provided as an archived academic showcase build only — not relicensed under MIT. |
+| `Assets/Scripts/**` (34 C# files, 13,624 LOC) | Original academic coursework code (`CS6P05ES`) | **Covered by scoped MIT License (`LICENSE`).** Included in `v1.0.0-source`. |
+| `Assets/Shaders/**` | Original custom shaders | **Covered by scoped MIT License (`LICENSE`).** Included in `v1.0.0-source`. |
+| `Assets/Audio/helicopter-helicopter-parakofer-parakofer.mp3` | Viral meme audio track (third-party copyright) | **Excluded from MIT & `v1.0.0-source`.** Replace with CC0 helicopter SFX if distributing full binary forks. |
+| `Assets/Audio/mixkit-*.wav`, `mixkit-*.mp3` | Mixkit Sound Effects Free License | Mixkit permits use inside games/projects, **not** standalone redistribution/sublicensing in open-source asset packs. Excluded from `v1.0.0-source`. |
+| `Assets/Audio/hitslab-game-gaming-video-game-music-459876.mp3` | Third-party royalty-free music track | Excluded from MIT & `v1.0.0-source`. Verify original source license before reusing. |
+| `Assets/Audio/ElevenLabs_Deep_tiger_growl,_menacing_and_fierce.mp3` | ElevenLabs generated audio | Excluded from MIT & `v1.0.0-source`. Verify ElevenLabs plan rights before reusing. |
+| `Assets/Sprites/pxfuel.jpg`, `20516.jpg`, `raindrops-window-with-blue-sky.jpg`, `top-view-bright-green-grass-texture-background.jpg` | Third-party stock / wallpaper images | Excluded from MIT & `v1.0.0-source`. Replace with CC0/original art in forks. |
+| `Assets/Sprites/*.png` (scout, wolf, lion, shelter, food, water, helicopter, exit, etc.) | Mixed custom / edited / generated sprites from coursework | Excluded from MIT & `v1.0.0-source` pending per-file provenance verification. |
+| `Assets/TextMesh Pro/Fonts/**` & `Examples & Extras/Fonts/**` | Mixed bundled Unity / OFL / AFL fonts | Retain individual license files (`OFL.txt`, `AFL.txt`). Excluded from `v1.0.0-source`. |
+| `LostBoyScoutAdventure.zip` (`windows-build` release) | Archived standalone Windows academic build | Showcase build only — **not** relicensed under MIT. |
 
-## Recommended Path for Full Open-Source Release
-
-1. Confirm academic institution and former group-stage intellectual property rules allow public open-source licensing of `Assets/Scripts/**` and `Assets/Shaders/**`.
-2. Either:
-   - **Option A (Recommended):** License only original code (`Assets/Scripts/**`, `Assets/Shaders/**`) under MIT via a scoped `LICENSE` note, and exclude or remove restricted third-party audio/stock files from the open-source distribution.
-   - **Option B:** Replace `helicopter-helicopter-parakofer-parakofer.mp3`, Mixkit/ElevenLabs/Pixabay audio, and stock images with verified CC0 equivalents before applying a repository-wide license.
+## Contributor & Academic Context
+- Started around **February/March 2026** as a group project for `CS6P05ES` (Artificial Intelligence, Coursework 02).
+- Approved by the module lecturer to be completed and submitted individually during final preparation (deadline April 27, 2026; report signed May 7, 2026).
+- `LICENSE` preserves attribution to `Yasas Pasindu Fernando and CS6P05ES Project Contributors`.

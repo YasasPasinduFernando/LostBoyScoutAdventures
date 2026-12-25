@@ -73,11 +73,16 @@ Every frame, the root `Selector` re-evaluates children left-to-right from index 
 
 ## Licensing Status
 
-No blanket open-source license file is attached yet. See [`ASSETS_AND_LICENSING.md`](ASSETS_AND_LICENSING.md) for the full audit of original C# scripts versus third-party audio, stock image, and font assets that must not be relicensed under MIT without permission or replacement.
+**Scoped MIT License (`LICENSE`)** applies to all original source code (`Assets/Scripts/**`) and custom shaders (`Assets/Shaders/**`), preserving attribution to `Yasas Pasindu Fernando and CS6P05ES Project Contributors`.
+
+Third-party audio, stock images, bundled TextMesh Pro fonts, and the archived `windows-build` binary are **explicitly excluded** from the MIT license. See [`ASSETS_AND_LICENSING.md`](ASSETS_AND_LICENSING.md) for the complete breakdown.
+
+For a clean **MIT-only source archive** with zero restricted assets, download `LostBoyScoutAdventure-Source-Scripts-MIT.zip` from the [`v1.0.0-source` release](https://github.com/YasasPasinduFernando/LostBoyScoutAdventures/releases/tag/v1.0.0-source).
 
 ## Documentation
 
 - [AI Architecture Guide](docs/AI_ARCHITECTURE.md)
+- [Wine & Proton Compatibility Notes](docs/WINE_PROTON_COMPATIBILITY.md)
 - [Assets & Licensing Audit](ASSETS_AND_LICENSING.md)
 - [Changelog](CHANGELOG.md)
 - [Early Prototype Summary (`SUMMARY.md`)](SUMMARY.md) *(4-script FSM prototype)*
