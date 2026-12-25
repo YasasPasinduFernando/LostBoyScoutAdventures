@@ -75,6 +75,13 @@ Every frame, the root `Selector` re-evaluates children left-to-right from index 
 
 No blanket open-source license file is attached yet. See [`ASSETS_AND_LICENSING.md`](ASSETS_AND_LICENSING.md) for the full audit of original C# scripts versus third-party audio, stock image, and font assets that must not be relicensed under MIT without permission or replacement.
 
+## Documentation
+
+- [AI Architecture Guide](docs/AI_ARCHITECTURE.md)
+- [Assets & Licensing Audit](ASSETS_AND_LICENSING.md)
+- [Changelog](CHANGELOG.md)
+- [Early Prototype Summary (`SUMMARY.md`)](SUMMARY.md) *(4-script FSM prototype)*
+
 ## Key Learning Outcomes
 - Implementing a reactive, non-latching Behaviour Tree runtime with live path tracing.
 - Designing partial observability with weather-dependent sensory degradation.
