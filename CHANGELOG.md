@@ -2,6 +2,12 @@
 
 All notable recorded milestones in **Lost Boy Scout Adventure** (`LostBoyScoutAdventures`).
 
+## [1.0.0-source] — 2026-12-25
+- Added scoped **MIT License (`LICENSE`)** covering original source code (`Assets/Scripts/**`) and custom shaders (`Assets/Shaders/**`), preserving attribution to `Yasas Pasindu Fernando and CS6P05ES Project Contributors` and excluding all third-party audio, stock images, bundled fonts, and archived binary builds.
+- Published clean MIT-only source archive (`LostBoyScoutAdventure-Source-Scripts-MIT.zip` + `SHA256SUMS`) under GitHub Release tag **`v1.0.0-source`** (zero restricted assets included).
+- Added [`docs/WINE_PROTON_COMPATIBILITY.md`](docs/WINE_PROTON_COMPATIBILITY.md) documenting the verified Wine-Proton `11.0-3` `LegacyRuntime.ttf` menu button text issue and the recommended future `TextMeshProUGUI` migration.
+- Updated `README.md` and `ASSETS_AND_LICENSING.md` to reflect the scoped MIT release.
+
 ## [2026-12-25] Documentation, Architecture & Licensing Audit
 - Added `README.md` with accurate Unity `6000.3.10f1` setup instructions, gameplay guide, classical game AI summary, and `SUMMARY.md` FSM-vs-BT distinction.
 - Added `ASSETS_AND_LICENSING.md` documenting original C# scripts versus third-party audio, stock images, and bundled fonts (no blanket MIT license applied pending clearance).
